@@ -1,23 +1,40 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { LoaderCircle } from "lucide-react";
 
-// The home route ships no og:image, so serve-time hosting can inject the
-// project's social preview (explicit og:image or latest screenshot).
+import { AuthScreen } from "@/components/auth-screen";
+import { ValleyMark } from "@/components/valley-mark";
+import { Workspace } from "@/components/workspace";
+import { useAuth } from "@/hooks/use-auth";
+
 export const Route = createFileRoute("/")({
+  head: () => ({
+    meta: [
+      { title: "Batlis valley · Your private Python workspace" },
+      { name: "description", content: "Write, save, and run Python in your private multi-file coding workspace." },
+      { property: "og:title", content: "Batlis valley · Your private Python workspace" },
+      { property: "og:description", content: "Write, save, and run Python in your private multi-file coding workspace." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary_large_image" },
+    ],
+  }),
   component: Index,
 });
 
-// IMPORTANT: Replace this placeholder. See ./README.md for routing conventions.
 function Index() {
-  return (
-    <div
-      className="flex min-h-screen items-center justify-center"
-      style={{ backgroundColor: "#fcfbf8" }}
-    >
-      <img
-        data-lovable-blank-page-placeholder="REMOVE_THIS"
-        src="https://cdn.gpteng.co/blank-app-v1.svg"
-        alt="Your app will live here!"
-      />
-    </div>
-  );
+  const { user, loading } = useAuth();
+
+  if (loading) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-workspace text-paper">
+        <div className="text-center">
+          <ValleyMark className="mx-auto h-12 w-12" />
+          <p className="mt-5 font-serif text-3xl">Batlis valley</p>
+          <LoaderCircle className="mx-auto mt-6 h-4 w-4 animate-spin text-lime" />
+          <span className="sr-only">Checking your private session</span>
+        </div>
+      </main>
+    );
+  }
+
+  return user ? <Workspace /> : <AuthScreen />;
 }

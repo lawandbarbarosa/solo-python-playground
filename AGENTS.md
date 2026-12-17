@@ -28,3 +28,11 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Architecture
+
+- Python executes in a dedicated browser worker with Pyodide; user code is never sent to an app server for execution.
+- Workspace files live in Lovable Cloud with owner-and-email RLS checks; the UI is never the access-control boundary.
+- Account creation is restricted to the owner's email by an Auth lifecycle trigger, with no profiles table because the user chose email-only storage.
+- React CodeMirror is loaded only on the client; keep editor and Python runtime code out of the SSR import graph.
+

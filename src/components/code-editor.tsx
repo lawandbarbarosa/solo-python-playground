@@ -1,5 +1,6 @@
-import { useEffect } from "react";
-import CodeMirror from "@uiw/react-codemirror";
+import { useEffect, useRef } from "react";
+import { EditorState } from "@codemirror/state";
+import { basicSetup } from "codemirror";
 import { python } from "@codemirror/lang-python";
 import { EditorView } from "@codemirror/view";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
@@ -62,34 +63,50 @@ export default function CodeEditor({
   onChange: (value: string) => void;
   fileName: string;
 }) {
-  useEffect(() => {
-    console.log("EDITOR_MOUNT", fileName, value.includes("from helper"));
-    return () => console.log("EDITOR_UNMOUNT", fileName);
-  }, []);
-  useEffect(() => {
-    console.log("EDITOR_VALUE", fileName, value.includes("from helper"));
-  }, [fileName, value]);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const viewRef = useRef<EditorView | null>(null);
+  const initialValueRef = useRef(value);
+  const onChangeRef = useRef(onChange);
 
-  return (
-    <CodeMirror
-      aria-label={`Code editor for ${fileName}`}
-      value={value}
-      onChange={onChange}
-      height="100%"
-      theme={editorTheme}
-      extensions={[python(), syntaxHighlighting(highlight)]}
-      basicSetup={{
-        lineNumbers: true,
-        highlightActiveLineGutter: true,
-        highlightActiveLine: true,
-        foldGutter: true,
-        autocompletion: true,
-        closeBrackets: true,
-        indentOnInput: true,
-        bracketMatching: true,
-        highlightSelectionMatches: true,
-      }}
-      className="h-full overflow-hidden text-left"
-    />
-  );
+  useEffect(() => {
+    onChangeRef.current = onChange;
+  }, [onChange]);
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    const view = new EditorView({
+      parent: container,
+      state: EditorState.create({
+        doc: initialValueRef.current,
+        extensions: [
+          basicSetup,
+          python(),
+          editorTheme,
+          syntaxHighlighting(highlight),
+          EditorView.lineWrapping,
+          EditorView.contentAttributes.of({ "aria-label": `Code editor for ${fileName}` }),
+          EditorView.updateListener.of((update) => {
+            if (update.docChanged) onChangeRef.current(update.state.doc.toString());
+          }),
+        ],
+      }),
+    });
+    viewRef.current = view;
+    return () => {
+      view.destroy();
+      viewRef.current = null;
+    };
+  }, [fileName]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    const currentValue = view.state.doc.toString();
+    if (value !== currentValue) {
+      view.dispatch({ changes: { from: 0, to: currentValue.length, insert: value } });
+    }
+  }, [value]);
+
+  return <div ref={containerRef} className="h-full overflow-hidden text-left" />;
 }

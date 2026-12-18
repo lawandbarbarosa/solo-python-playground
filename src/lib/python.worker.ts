@@ -5,6 +5,8 @@ const PYODIDE_BASE = "https://cdn.jsdelivr.net/pyodide/v0.28.3/full/";
 type PythonRuntime = {
   FS: {
     mkdirTree: (path: string) => void;
+    readdir: (path: string) => string[];
+    unlink: (path: string) => void;
     writeFile: (path: string, content: string) => void;
   };
   runPythonAsync: (code: string) => Promise<unknown>;
@@ -66,6 +68,11 @@ async function runPython(data: RunMessage): Promise<void> {
   });
 
   pyodide.FS.mkdirTree("/workspace");
+  for (const existingName of pyodide.FS.readdir("/workspace")) {
+    if (existingName !== "." && existingName !== "..") {
+      pyodide.FS.unlink(`/workspace/${existingName}`);
+    }
+  }
   for (const file of data.files) {
     pyodide.FS.writeFile(`/workspace/${file.name}`, file.content);
   }

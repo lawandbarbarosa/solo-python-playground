@@ -27,10 +27,10 @@ export class PythonSession {
   private stopPending: ((result: PythonRunResult) => void) | null = null;
 
   run(request: RunRequest, callbacks: RunCallbacks): Promise<PythonRunResult> {
-    if (this.worker) return Promise.resolve("error");
+    if (this.stopPending) return Promise.resolve("error");
 
     return new Promise<PythonRunResult>((resolve) => {
-      const worker = new Worker(new URL("./python.worker.ts", import.meta.url));
+      const worker = this.worker ?? new Worker(new URL("./python.worker.ts", import.meta.url));
       this.worker = worker;
       let settled = false;
       const timeout = window.setTimeout(() => finish("timeout"), 60_000);
@@ -39,8 +39,10 @@ export class PythonSession {
         if (settled) return;
         settled = true;
         window.clearTimeout(timeout);
-        worker.terminate();
-        this.worker = null;
+        if (result === "stopped" || result === "timeout") {
+          worker.terminate();
+          this.worker = null;
+        }
         this.stopPending = null;
         resolve(result);
       };
@@ -68,6 +70,11 @@ export class PythonSession {
   }
 
   stop(): void {
-    this.stopPending?.("stopped");
+    if (this.stopPending) {
+      this.stopPending("stopped");
+      return;
+    }
+    this.worker?.terminate();
+    this.worker = null;
   }
 }

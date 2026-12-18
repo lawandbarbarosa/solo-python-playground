@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ClientOnly } from "@tanstack/react-router";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Check,
   Download,
@@ -50,7 +50,7 @@ type Snapshot = { content: string };
 
 export function Workspace() {
   const { user, signOut } = useAuth();
-  const [files, setFiles] = useState<WorkspaceFile[]>([]);
+  const queryClient = useQueryClient();
   const [snapshots, setSnapshots] = useState<Record<string, Snapshot>>({});
   const [activeId, setActiveId] = useState<string | null>(null);
   const [savingIds, setSavingIds] = useState<Set<string>>(new Set());
@@ -66,14 +66,15 @@ export function Workspace() {
   const [resultMessage, setResultMessage] = useState<string | null>(null);
   const sessionRef = useRef<PythonSession | null>(null);
   const chunkIdRef = useRef(0);
+  const initializedFilesRef = useRef(false);
 
   const {
     data: remoteFiles,
     isLoading,
     error: loadError,
   } = useQuery({
-    queryKey: ["workspace-files", user?.id],
-    enabled: Boolean(user),
+    queryKey: ["workspace-files", user.id],
+    refetchOnWindowFocus: false,
     queryFn: async (): Promise<WorkspaceFile[]> => {
       const { data, error } = await supabase
         .from("workspace_files")
@@ -85,9 +86,11 @@ export function Workspace() {
     },
   });
 
+  const files = remoteFiles ?? [];
+
   useEffect(() => {
-    if (!remoteFiles) return;
-    setFiles(remoteFiles);
+    if (!remoteFiles || initializedFilesRef.current) return;
+    initializedFilesRef.current = true;
     setSnapshots(Object.fromEntries(remoteFiles.map((file) => [file.id, { content: file.content }])));
     setActiveId((current) => {
       if (current && remoteFiles.some((file) => file.id === current)) return current;
@@ -124,9 +127,11 @@ export function Workspace() {
       return false;
     }
     setSnapshots((current) => ({ ...current, [file.id]: { content: file.content } }));
-    setFiles((current) => current.map((item) => (item.id === file.id ? { ...item, updated_at: data.updated_at } : item)));
+    queryClient.setQueryData<WorkspaceFile[]>(["workspace-files", user.id], (current) =>
+      current?.map((item) => (item.id === file.id ? { ...item, updated_at: data.updated_at } : item)) ?? [],
+    );
     return true;
-  }, []);
+  }, [queryClient, user.id]);
 
   useEffect(() => {
     if (!activeFile || !activeDirty) return;
@@ -147,7 +152,9 @@ export function Workspace() {
       toast.error("Keep each file under 1 MB.");
       return;
     }
-    setFiles((current) => current.map((file) => (file.id === activeFile.id ? { ...file, content } : file)));
+    queryClient.setQueryData<WorkspaceFile[]>(["workspace-files", user.id], (current) =>
+      current?.map((file) => (file.id === activeFile.id ? { ...file, content } : file)) ?? [],
+    );
   };
 
   const suggestedName = () => {
@@ -179,7 +186,7 @@ export function Workspace() {
       .single();
     setDialogPending(false);
     if (error) return setDialogError(workspaceErrorMessage(error));
-    setFiles((current) => [data, ...current]);
+    queryClient.setQueryData<WorkspaceFile[]>(["workspace-files", user.id], (current) => [data, ...(current ?? [])]);
     setSnapshots((current) => ({ ...current, [data.id]: { content: data.content } }));
     setActiveId(data.id);
     setDialog(null);
@@ -205,7 +212,9 @@ export function Workspace() {
       .single();
     setDialogPending(false);
     if (error) return setDialogError(workspaceErrorMessage(error));
-    setFiles((current) => current.map((file) => (file.id === data.id ? data : file)));
+    queryClient.setQueryData<WorkspaceFile[]>(["workspace-files", user.id], (current) =>
+      current?.map((file) => (file.id === data.id ? data : file)) ?? [],
+    );
     setDialog(null);
     toast.success(`Renamed to ${name}`);
   };
@@ -222,7 +231,7 @@ export function Workspace() {
     if (error) return setDialogError(workspaceErrorMessage(error));
     const deletedId = activeFile.id;
     const remaining = files.filter((file) => file.id !== deletedId);
-    setFiles(remaining);
+    queryClient.setQueryData<WorkspaceFile[]>(["workspace-files", user.id], remaining);
     setSnapshots((current) => {
       const next = { ...current };
       delete next[deletedId];
@@ -247,8 +256,14 @@ export function Workspace() {
 
   const appendOutput = useCallback((chunk: { stream: "stdout" | "stderr"; text: string }) => {
     chunkIdRef.current += 1;
-    setChunks((current) => [...current, { ...chunk, id: chunkIdRef.current }]);
+    const id = chunkIdRef.current;
+    setChunks((current) => [...current, { ...chunk, id }]);
   }, []);
+
+  const handleSignOut = async () => {
+    await saveAllDirty();
+    await signOut();
+  };
 
   const runCode = async () => {
     if (!activeFile || isRunning) return;
@@ -263,7 +278,7 @@ export function Workspace() {
       return;
     }
 
-    const session = new PythonSession();
+    const session = sessionRef.current ?? new PythonSession();
     sessionRef.current = session;
     const startedAt = performance.now();
     setChunks([]);
@@ -283,7 +298,6 @@ export function Workspace() {
     const elapsed = ((performance.now() - startedAt) / 1000).toFixed(1);
     setIsRunning(false);
     setRuntimeStatus("idle");
-    sessionRef.current = null;
     if (result === "success") setResultMessage(`Finished successfully · ${elapsed}s`);
     if (result === "error") setResultMessage(`Stopped with an error · ${elapsed}s`);
     if (result === "stopped") setResultMessage("Execution stopped by you.");
@@ -337,7 +351,7 @@ export function Workspace() {
             <p className="max-w-48 truncate text-xs font-medium">{user?.email}</p>
             <p className="mt-0.5 flex items-center justify-end gap-1.5 text-[0.62rem] text-muted-foreground"><span className="h-1.5 w-1.5 rounded-full bg-moss" /> Private account</p>
           </div>
-          <button onClick={() => void signOut()} className="flex h-9 items-center gap-2 rounded-lg border border-workspace/10 px-3 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground" title="Sign out">
+          <button onClick={() => void handleSignOut()} className="flex h-9 items-center gap-2 rounded-lg border border-workspace/10 px-3 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground" title="Sign out">
             <LogOut className="h-3.5 w-3.5" /><span className="hidden sm:inline">Sign out</span>
           </button>
         </div>
@@ -384,7 +398,7 @@ export function Workspace() {
               {activeFile ? (
                 <ClientOnly>
                   <Suspense fallback={<div className="flex h-full items-center justify-center text-xs text-paper/40"><LoaderCircle className="mr-2 h-4 w-4 animate-spin" /> Loading editor…</div>}>
-                    <CodeEditor value={activeFile.content} onChange={updateActiveContent} fileName={activeFile.name} />
+                    <CodeEditor key={activeFile.id} value={activeFile.content} onChange={updateActiveContent} fileName={activeFile.name} />
                   </Suspense>
                 </ClientOnly>
               ) : (

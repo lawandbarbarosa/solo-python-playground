@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { useNavigate } from "@tanstack/react-router";
 import {
   ArrowLeft,
   ArrowRight,
@@ -18,14 +19,13 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { supabase } from "@/integrations/supabase/client";
-import { useAuth } from "@/hooks/use-auth";
 import { authErrorMessage, isOwnerEmail, OWNER_EMAIL, passwordSchema } from "@/lib/workspace";
 import { cn } from "@/lib/utils";
 
 type View = "sign-in" | "sign-up" | "forgot" | "confirmed";
 
 export function AuthScreen() {
-  const { accessError, clearAccessError } = useAuth();
+  const navigate = useNavigate();
   const [view, setView] = useState<View>("sign-in");
   const [email, setEmail] = useState(OWNER_EMAIL);
   const [password, setPassword] = useState("");
@@ -41,7 +41,6 @@ export function AuthScreen() {
     setNotice(null);
     setPassword("");
     setConfirmPassword("");
-    clearAccessError();
   };
 
   const validateEmail = (): string | null => {
@@ -61,7 +60,11 @@ export function AuthScreen() {
       password,
     });
     setPending(false);
-    if (signInError) setError(authErrorMessage(signInError));
+    if (signInError) {
+      setError(authErrorMessage(signInError));
+      return;
+    }
+    await navigate({ to: "/" });
   };
 
   const handleSignUp = async (event: FormEvent) => {
@@ -293,9 +296,9 @@ export function AuthScreen() {
                   </div>
                 )}
 
-                {(error || accessError) && (
+                {error && (
                   <div role="alert" className="rounded-xl border border-destructive/20 bg-destructive/5 px-4 py-3 text-sm leading-5 text-destructive">
-                    {error || accessError}
+                    {error}
                   </div>
                 )}
                 {notice && (

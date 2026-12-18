@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import CodeMirror from "@uiw/react-codemirror";
 import { python } from "@codemirror/lang-python";
 import { EditorView } from "@codemirror/view";
@@ -61,6 +62,14 @@ export default function CodeEditor({
   onChange: (value: string) => void;
   fileName: string;
 }) {
+  useEffect(() => {
+    console.log("EDITOR_MOUNT", fileName, value.includes("from helper"));
+    return () => console.log("EDITOR_UNMOUNT", fileName);
+  }, []);
+  useEffect(() => {
+    console.log("EDITOR_VALUE", fileName, value.includes("from helper"));
+  }, [fileName, value]);
+
   return (
     <CodeMirror
       aria-label={`Code editor for ${fileName}`}

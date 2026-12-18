@@ -15,6 +15,13 @@
       "when": 1797533400032,
       "tag": "0001_optimize_workspace_file_policies",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797595842454,
+      "tag": "0002_finalize_private_file_policy_checks",
+      "breakpoints": true
     }
   ]
 }

@@ -1,14 +1,18 @@
-# Welcome to your Lovable project
+# Solo Python Playground
+
+Create me a code sandbox to write python codes  in it and create as many files as i want and only me with this email ' lawandata14@gmail.com' can join it and no one else and be able to save the files and run python codes successfully
 
 This project was built with [Lovable](https://lovable.dev).
 
+**Live app**: https://solo-python-playground.lovable.app
+
 ## Build with Lovable
 
-Open your project in the [Lovable editor](https://lovable.dev) and keep building.
+Continue developing this project in the [Lovable editor](https://lovable.dev/projects/de7ea503-e122-45a3-b6e1-490380097a66).
 
 - **Ship faster**: describe what you want to build and Lovable handles the code.
-- **Stay in sync**: connect the project to GitHub and every change made in Lovable is committed straight to your repository.
-- **Full ownership**: this code is yours. Push to your repository and your changes sync back into Lovable, ready for your next prompt.
+- **Stay in sync**: every change made in Lovable is committed straight to this repository.
+- **Full ownership**: this code is yours. Push to `main` on GitHub and your changes sync back into Lovable, ready for your next prompt.
 
 ## Development
 
@@ -20,10 +24,3 @@ cd <repository-name>
 npm i
 npm run dev
 ```
-
-## Built with
-
-- TanStack Start
-- TypeScript
-- React
-- Tailwind CSS

@@ -80,7 +80,7 @@ function initializePersistentPackages(pyodide: PythonRuntime): Promise<void> {
   if (!packageStoragePromise) {
     packageStoragePromise = (async () => {
       const packagePath = await pyodide.runPythonAsync(
-        "import sysconfig\\nsysconfig.get_path('purelib')",
+        "import sysconfig\nsysconfig.get_path('purelib')",
       );
       if (typeof packagePath !== "string" || !packagePath.startsWith("/")) {
         throw new Error("Could not locate Python's package installation directory.");

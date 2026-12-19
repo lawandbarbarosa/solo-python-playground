@@ -89,6 +89,7 @@ function initializePersistentPackages(pyodide: PythonRuntime): Promise<void> {
       const seedPath = "/__batlis_site_packages_seed";
       await pyodide.runPythonAsync(
         `import os, shutil
+os.makedirs(${JSON.stringify(packagePath)}, exist_ok=True)
 shutil.rmtree(${JSON.stringify(seedPath)}, ignore_errors=True)
 shutil.copytree(${JSON.stringify(packagePath)}, ${JSON.stringify(seedPath)}, dirs_exist_ok=True)`,
       );

@@ -11,6 +11,9 @@ type PythonRuntime = {
     writeFile: (path: string, content: string) => void;
     stat: (path: string) => { mode: number };
     isDir: (mode: number) => boolean;
+    filesystems: { IDBFS: unknown };
+    mount: (filesystem: unknown, options: Record<string, never>, mountpoint: string) => void;
+    syncfs: (populate: boolean, callback: (error?: Error | null) => void) => void;
   };
   loadPackage: (packages: string | string[]) => Promise<void>;
   runPythonAsync: (code: string) => Promise<unknown>;
@@ -48,6 +51,7 @@ const scope = self as unknown as {
 };
 
 let runtimePromise: Promise<PythonRuntime> | null = null;
+let packageStoragePromise: Promise<void> | null = null;
 
 function getRuntime(): Promise<PythonRuntime> {
   if (!runtimePromise) {
@@ -55,6 +59,65 @@ function getRuntime(): Promise<PythonRuntime> {
     runtimePromise = loadPyodide({ indexURL: PYODIDE_BASE });
   }
   return runtimePromise;
+}
+
+function syncPersistentFilesystem(pyodide: PythonRuntime, populate: boolean): Promise<void> {
+  return new Promise((resolve, reject) => {
+    pyodide.FS.syncfs(populate, (error) => {
+      if (error) reject(error);
+      else resolve();
+    });
+  });
+}
+
+/**
+ * Keep micropip-installed packages in IndexedDB instead of Pyodide's
+ * default in-memory filesystem. Stage the bundled site-packages directory
+ * before mounting so the first-time IndexedDB initialization doesn't hide
+ * packages that ship with Pyodide.
+ */
+function initializePersistentPackages(pyodide: PythonRuntime): Promise<void> {
+  if (!packageStoragePromise) {
+    packageStoragePromise = (async () => {
+      const packagePath = await pyodide.runPythonAsync(
+        "import sysconfig\\nsysconfig.get_path('purelib')",
+      );
+      if (typeof packagePath !== "string" || !packagePath.startsWith("/")) {
+        throw new Error("Could not locate Python's package installation directory.");
+      }
+
+      const seedPath = "/__batlis_site_packages_seed";
+      await pyodide.runPythonAsync(
+        `import os, shutil
+shutil.rmtree(${JSON.stringify(seedPath)}, ignore_errors=True)
+shutil.copytree(${JSON.stringify(packagePath)}, ${JSON.stringify(seedPath)}, dirs_exist_ok=True)`,
+      );
+
+      pyodide.FS.mkdirTree(packagePath);
+      pyodide.FS.mount(pyodide.FS.filesystems.IDBFS, {}, packagePath);
+      await syncPersistentFilesystem(pyodide, true);
+
+      const persistedEntries = pyodide.FS.readdir(packagePath).filter(
+        (name) => name !== "." && name !== "..",
+      );
+      if (persistedEntries.length === 0) {
+        await pyodide.runPythonAsync(
+          `import shutil
+shutil.copytree(${JSON.stringify(seedPath)}, ${JSON.stringify(packagePath)}, dirs_exist_ok=True)`,
+        );
+        await syncPersistentFilesystem(pyodide, false);
+      }
+
+      await pyodide.runPythonAsync(
+        `import shutil
+shutil.rmtree(${JSON.stringify(seedPath)}, ignore_errors=True)`,
+      );
+    })().catch((error: unknown) => {
+      packageStoragePromise = null;
+      throw error;
+    });
+  }
+  return packageStoragePromise;
 }
 
 function parentPath(path: string): string {
@@ -108,6 +171,7 @@ function configureStreams(pyodide: PythonRuntime, input: string): void {
 async function runPython(data: RunMessage): Promise<void> {
   scope.postMessage({ type: "status", status: "loading" });
   const pyodide = await getRuntime();
+  await initializePersistentPackages(pyodide);
   configureStreams(pyodide, data.input);
   syncWorkspace(pyodide, data.files);
   scope.postMessage({ type: "status", status: "running" });
@@ -130,6 +194,9 @@ await micropip.install(${JSON.stringify(data.packages)})
 print(${JSON.stringify(`Installed: ${data.packages.join(", ")}`)})
 `;
     await pyodide.runPythonAsync(install);
+    // IDBFS writes are asynchronous; flush the installed wheels before
+    // reporting success so they survive worker termination or a page reload.
+    await syncPersistentFilesystem(pyodide, false);
   } else if (data.mode === "cell") {
     const executeCell = `
 import ast

@@ -22,6 +22,13 @@
       "when": 1797595842454,
       "tag": "0002_finalize_private_file_policy_checks",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797686409194,
+      "tag": "0003_add_nested_folders_and_notebooks",
+      "breakpoints": true
     }
   ]
 }

@@ -2,10 +2,13 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { ClientOnly } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  BookOpen,
   Check,
   Download,
   FileCode2,
   FilePenLine,
+  Folder,
+  FolderPlus,
   LoaderCircle,
   LogOut,
   PanelLeft,
@@ -19,7 +22,8 @@ import { toast } from "sonner";
 
 import { Brand } from "@/components/valley-mark";
 import { FileSidebar } from "@/components/file-sidebar";
-import { ConsolePanel, type DisplayChunk } from "@/components/console-panel";
+import { ConsolePanel, type DisplayChunk, type WorkspacePanel } from "@/components/console-panel";
+import type { TerminalLine } from "@/components/terminal-panel";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -33,47 +37,70 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useAuth } from "@/hooks/use-auth";
 import { supabase } from "@/integrations/supabase/client";
-import { PythonSession } from "@/lib/python-session";
+import { PythonSession, type ConsoleChunk, type PythonRunResult } from "@/lib/python-session";
+import { parseNotebook, updateNotebookCell, type NotebookCodeCell } from "@/lib/notebook";
+import { resolveWorkspacePath, terminalPrompt, tokenizeCommand } from "@/lib/terminal";
 import {
+  baseWorkspaceName,
   fileNameSchema,
+  folderPathSchema,
   initialFileContent,
+  isWorkspaceDescendant,
+  joinWorkspacePath,
   MAX_FILE_CHARACTERS,
+  parentWorkspacePath,
   workspaceErrorMessage,
   type WorkspaceFile,
+  type WorkspaceFolder,
 } from "@/lib/workspace";
 import { cn } from "@/lib/utils";
 
 const CodeEditor = lazy(() => import("@/components/code-editor"));
+const NotebookEditor = lazy(() => import("@/components/notebook-editor").then((module) => ({ default: module.NotebookEditor })));
 
-type DialogMode = "new" | "rename" | "delete" | null;
+type DialogMode = "new-file" | "new-folder" | "rename-file" | "delete-file" | "delete-folder" | null;
 type Snapshot = { content: string };
+type OutputDestination = "console" | "terminal";
 
 export function Workspace() {
   const { user, signOut } = useAuth();
   const queryClient = useQueryClient();
   const [snapshots, setSnapshots] = useState<Record<string, Snapshot>>({});
   const [activeId, setActiveId] = useState<string | null>(null);
+  const [selectedFolder, setSelectedFolder] = useState("");
   const [savingIds, setSavingIds] = useState<Set<string>>(new Set());
   const [filesOpen, setFilesOpen] = useState(false);
   const [dialog, setDialog] = useState<DialogMode>(null);
   const [dialogName, setDialogName] = useState("");
+  const [dialogFolder, setDialogFolder] = useState<string | null>(null);
   const [dialogPending, setDialogPending] = useState(false);
   const [dialogError, setDialogError] = useState<string | null>(null);
   const [chunks, setChunks] = useState<DisplayChunk[]>([]);
   const [programInput, setProgramInput] = useState("");
   const [isRunning, setIsRunning] = useState(false);
+  const [runningCell, setRunningCell] = useState<number | null>(null);
   const [runtimeStatus, setRuntimeStatus] = useState<"idle" | "loading" | "running">("idle");
   const [resultMessage, setResultMessage] = useState<string | null>(null);
+  const [panel, setPanel] = useState<WorkspacePanel>("console");
+  const [terminalCwd, setTerminalCwd] = useState("");
+  const [terminalLines, setTerminalLines] = useState<TerminalLine[]>([
+    { id: 0, text: "Browser terminal ready. Type help to see available commands.", tone: "muted" },
+  ]);
   const sessionRef = useRef<PythonSession | null>(null);
   const chunkIdRef = useRef(0);
+  const terminalIdRef = useRef(0);
+  const executionCountRef = useRef(0);
   const initializedFilesRef = useRef(false);
+
+  const filesQueryKey = ["workspace-files", user.id] as const;
+  const foldersQueryKey = ["workspace-folders", user.id] as const;
 
   const {
     data: remoteFiles,
-    isLoading,
-    error: loadError,
+    isLoading: filesLoading,
+    error: filesError,
   } = useQuery({
-    queryKey: ["workspace-files", user.id],
+    queryKey: filesQueryKey,
     refetchOnWindowFocus: false,
     queryFn: async (): Promise<WorkspaceFile[]> => {
       const { data, error } = await supabase
@@ -86,7 +113,22 @@ export function Workspace() {
     },
   });
 
+  const {
+    data: remoteFolders,
+    isLoading: foldersLoading,
+    error: foldersError,
+  } = useQuery({
+    queryKey: foldersQueryKey,
+    refetchOnWindowFocus: false,
+    queryFn: async (): Promise<WorkspaceFolder[]> => {
+      const { data, error } = await supabase.from("workspace_folders").select("*").order("name");
+      if (error) throw error;
+      return data;
+    },
+  });
+
   const files = remoteFiles ?? [];
+  const folders = remoteFolders ?? [];
 
   useEffect(() => {
     if (!remoteFiles || initializedFilesRef.current) return;
@@ -101,10 +143,11 @@ export function Workspace() {
   useEffect(() => () => sessionRef.current?.stop(), []);
 
   const activeFile = files.find((file) => file.id === activeId) ?? null;
-  const dirtyIds = useMemo(
-    () => new Set(files.filter((file) => snapshots[file.id]?.content !== file.content).map((file) => file.id)),
+  const dirtyFiles = useMemo(
+    () => files.filter((file) => snapshots[file.id]?.content !== file.content),
     [files, snapshots],
   );
+  const dirtyIds = useMemo(() => new Set(dirtyFiles.map((file) => file.id)), [dirtyFiles]);
   const activeDirty = activeFile ? dirtyIds.has(activeFile.id) : false;
   const activeSaving = activeFile ? savingIds.has(activeFile.id) : false;
 
@@ -127,121 +170,238 @@ export function Workspace() {
       return false;
     }
     setSnapshots((current) => ({ ...current, [file.id]: { content: file.content } }));
-    queryClient.setQueryData<WorkspaceFile[]>(["workspace-files", user.id], (current) =>
+    queryClient.setQueryData<WorkspaceFile[]>(filesQueryKey, (current) =>
       current?.map((item) => (item.id === file.id ? { ...item, updated_at: data.updated_at } : item)) ?? [],
     );
     return true;
-  }, [queryClient, user.id]);
+  }, [filesQueryKey, queryClient]);
 
   useEffect(() => {
-    if (!activeFile || !activeDirty) return;
-    const fileToSave = activeFile;
-    const timer = window.setTimeout(() => void saveFile(fileToSave), 800);
+    if (dirtyFiles.length === 0) return;
+    const timer = window.setTimeout(() => {
+      for (const file of dirtyFiles) void saveFile(file);
+    }, 800);
     return () => window.clearTimeout(timer);
-  }, [activeDirty, activeFile, saveFile]);
+  }, [dirtyFiles, saveFile]);
 
   const saveAllDirty = useCallback(async (): Promise<boolean> => {
-    const dirtyFiles = files.filter((file) => snapshots[file.id]?.content !== file.content);
     const results = await Promise.all(dirtyFiles.map((file) => saveFile(file)));
     return results.every(Boolean);
-  }, [files, saveFile, snapshots]);
+  }, [dirtyFiles, saveFile]);
 
-  const updateActiveContent = (content: string) => {
-    if (!activeFile) return;
-    if (content.length > MAX_FILE_CHARACTERS) {
-      toast.error("Keep each file under 1 MB.");
-      return;
-    }
-    queryClient.setQueryData<WorkspaceFile[]>(["workspace-files", user.id], (current) =>
-      current?.map((file) => (file.id === activeFile.id ? { ...file, content } : file)) ?? [],
+  const updateFileContent = useCallback((fileId: string, update: string | ((content: string) => string)) => {
+    queryClient.setQueryData<WorkspaceFile[]>(filesQueryKey, (current) =>
+      current?.map((file) => {
+        if (file.id !== fileId) return file;
+        const content = typeof update === "function" ? update(file.content) : update;
+        if (content.length > MAX_FILE_CHARACTERS) {
+          toast.error("Keep each file under 1 MB.");
+          return file;
+        }
+        return { ...file, content };
+      }) ?? [],
     );
-  };
+  }, [filesQueryKey, queryClient]);
 
-  const suggestedName = () => {
-    if (!files.some((file) => file.name === "main.py")) return "main.py";
+  const appendOutput = useCallback((chunk: ConsoleChunk) => {
+    chunkIdRef.current += 1;
+    const id = chunkIdRef.current;
+    setChunks((current) => [...current, { ...chunk, id }]);
+  }, []);
+
+  const appendTerminal = useCallback((text: string, tone: TerminalLine["tone"] = "stdout") => {
+    terminalIdRef.current += 1;
+    const id = terminalIdRef.current;
+    setTerminalLines((current) => [...current, { id, text, tone }]);
+  }, []);
+
+  const ensureFolders = useCallback(async (path: string) => {
+    const parts = path.split("/").filter(Boolean);
+    let currentPath = "";
+    for (const part of parts) {
+      currentPath = joinWorkspacePath(currentPath, part);
+      if (folders.some((folder) => folder.name.toLowerCase() === currentPath.toLowerCase())) continue;
+      const { data, error } = await supabase
+        .from("workspace_folders")
+        .insert({ name: currentPath, user_id: user.id })
+        .select()
+        .single();
+      if (error) throw new Error(workspaceErrorMessage(error));
+      queryClient.setQueryData<WorkspaceFolder[]>(foldersQueryKey, (current) => [...(current ?? []), data]);
+    }
+  }, [folders, foldersQueryKey, queryClient, user.id]);
+
+  const createFileAtPath = useCallback(async (path: string, content?: string, activate = true): Promise<WorkspaceFile> => {
+    const parsed = fileNameSchema.safeParse(path);
+    if (!parsed.success) throw new Error(parsed.error.issues[0]?.message ?? "Enter a valid file path.");
+    const name = parsed.data;
+    if (files.some((file) => file.name.toLowerCase() === name.toLowerCase())) {
+      throw new Error("A file with that path already exists.");
+    }
+    const parent = parentWorkspacePath(name);
+    await ensureFolders(parent);
+    const { data, error } = await supabase
+      .from("workspace_files")
+      .insert({ name, content: content ?? initialFileContent(name), user_id: user.id })
+      .select()
+      .single();
+    if (error) throw new Error(workspaceErrorMessage(error));
+    queryClient.setQueryData<WorkspaceFile[]>(filesQueryKey, (current) => [data, ...(current ?? [])]);
+    setSnapshots((current) => ({ ...current, [data.id]: { content: data.content } }));
+    if (activate) setActiveId(data.id);
+    setSelectedFolder(parent);
+    return data;
+  }, [ensureFolders, files, filesQueryKey, queryClient, user.id]);
+
+  const createFolderAtPath = useCallback(async (path: string): Promise<WorkspaceFolder> => {
+    const parsed = folderPathSchema.safeParse(path);
+    if (!parsed.success) throw new Error(parsed.error.issues[0]?.message ?? "Enter a valid folder path.");
+    const name = parsed.data;
+    if (folders.some((folder) => folder.name.toLowerCase() === name.toLowerCase())) {
+      throw new Error("A folder with that path already exists.");
+    }
+    if (files.some((file) => file.name.toLowerCase() === name.toLowerCase())) {
+      throw new Error("A file already uses that path.");
+    }
+    await ensureFolders(parentWorkspacePath(name));
+    const { data, error } = await supabase
+      .from("workspace_folders")
+      .insert({ name, user_id: user.id })
+      .select()
+      .single();
+    if (error) throw new Error(workspaceErrorMessage(error));
+    queryClient.setQueryData<WorkspaceFolder[]>(foldersQueryKey, (current) => [...(current ?? []), data]);
+    setSelectedFolder(name);
+    return data;
+  }, [ensureFolders, files, folders, foldersQueryKey, queryClient, user.id]);
+
+  const deleteFileById = useCallback(async (id: string) => {
+    const file = files.find((item) => item.id === id);
+    if (!file) throw new Error("That file no longer exists.");
+    const { error } = await supabase.from("workspace_files").delete().eq("id", id).eq("user_id", user.id);
+    if (error) throw new Error(workspaceErrorMessage(error));
+    const remaining = files.filter((item) => item.id !== id);
+    queryClient.setQueryData<WorkspaceFile[]>(filesQueryKey, remaining);
+    setSnapshots((current) => {
+      const next = { ...current };
+      delete next[id];
+      return next;
+    });
+    if (activeId === id) {
+      setActiveId(remaining[0]?.id ?? null);
+      setChunks([]);
+      setResultMessage(null);
+    }
+  }, [activeId, files, filesQueryKey, queryClient, user.id]);
+
+  const deleteFolderTree = useCallback(async (path: string) => {
+    const folderIds = folders.filter((folder) => folder.name === path || isWorkspaceDescendant(folder.name, path)).map((folder) => folder.id);
+    const fileIds = files.filter((file) => isWorkspaceDescendant(file.name, path)).map((file) => file.id);
+    if (fileIds.length) {
+      const { error } = await supabase.from("workspace_files").delete().in("id", fileIds).eq("user_id", user.id);
+      if (error) throw new Error(workspaceErrorMessage(error));
+    }
+    if (folderIds.length) {
+      const { error } = await supabase.from("workspace_folders").delete().in("id", folderIds).eq("user_id", user.id);
+      if (error) throw new Error(workspaceErrorMessage(error));
+    }
+    const remainingFiles = files.filter((file) => !fileIds.includes(file.id));
+    queryClient.setQueryData<WorkspaceFile[]>(filesQueryKey, remainingFiles);
+    queryClient.setQueryData<WorkspaceFolder[]>(foldersQueryKey, (current) => (current ?? []).filter((folder) => !folderIds.includes(folder.id)));
+    setSnapshots((current) => {
+      const next = { ...current };
+      for (const id of fileIds) delete next[id];
+      return next;
+    });
+    if (activeFile && fileIds.includes(activeFile.id)) setActiveId(remainingFiles[0]?.id ?? null);
+    if (selectedFolder === path || isWorkspaceDescendant(selectedFolder, path)) setSelectedFolder(parentWorkspacePath(path));
+    if (terminalCwd === path || isWorkspaceDescendant(terminalCwd, path)) setTerminalCwd("");
+  }, [activeFile, files, filesQueryKey, folders, foldersQueryKey, queryClient, selectedFolder, terminalCwd, user.id]);
+
+  const suggestedFilePath = (parent: string) => {
+    const candidates = ["main.py", "notebook.ipynb"];
+    for (const candidate of candidates) {
+      const path = joinWorkspacePath(parent, candidate);
+      if (!files.some((file) => file.name === path)) return path;
+    }
     let index = files.length + 1;
-    while (files.some((file) => file.name === `script-${index}.py`)) index += 1;
-    return `script-${index}.py`;
+    while (files.some((file) => file.name === joinWorkspacePath(parent, `script-${index}.py`))) index += 1;
+    return joinWorkspacePath(parent, `script-${index}.py`);
   };
 
-  const openDialog = (mode: Exclude<DialogMode, null>) => {
+  const suggestedFolderPath = (parent: string) => {
+    let index = 1;
+    let path = joinWorkspacePath(parent, "new-folder");
+    while (folders.some((folder) => folder.name.toLowerCase() === path.toLowerCase())) {
+      index += 1;
+      path = joinWorkspacePath(parent, `new-folder-${index}`);
+    }
+    return path;
+  };
+
+  const openDialog = (mode: Exclude<DialogMode, null>, path?: string) => {
     setDialogError(null);
-    setDialogName(mode === "new" ? suggestedName() : activeFile?.name ?? "");
+    setDialogFolder(null);
+    if (mode === "new-file") {
+      const parent = path ?? selectedFolder;
+      setSelectedFolder(parent);
+      setDialogName(suggestedFilePath(parent));
+    } else if (mode === "new-folder") {
+      const parent = path ?? selectedFolder;
+      setSelectedFolder(parent);
+      setDialogName(suggestedFolderPath(parent));
+    } else if (mode === "delete-folder") {
+      setDialogFolder(path ?? null);
+      setDialogName(path ?? "");
+    } else {
+      setDialogName(mode === "new-file" ? suggestedFilePath(selectedFolder) : activeFile?.name ?? "");
+    }
     setDialog(mode);
   };
 
-  const createFile = async () => {
-    if (!user) return;
-    const parsed = fileNameSchema.safeParse(dialogName);
-    if (!parsed.success) return setDialogError(parsed.error.issues[0]?.message ?? "Enter a valid file name.");
-    const name = parsed.data;
-    if (files.some((file) => file.name.toLowerCase() === name.toLowerCase())) {
-      return setDialogError("A file with that name already exists.");
+  const submitDialog = async () => {
+    setDialogPending(true);
+    setDialogError(null);
+    try {
+      if (dialog === "new-file") {
+        const file = await createFileAtPath(dialogName);
+        toast.success(`${file.name} created`);
+      } else if (dialog === "new-folder") {
+        const folder = await createFolderAtPath(dialogName);
+        toast.success(`${folder.name} created`);
+      } else if (dialog === "rename-file" && activeFile) {
+        const parsed = fileNameSchema.safeParse(dialogName);
+        if (!parsed.success) throw new Error(parsed.error.issues[0]?.message ?? "Enter a valid file path.");
+        const name = parsed.data;
+        if (files.some((file) => file.id !== activeFile.id && file.name.toLowerCase() === name.toLowerCase())) {
+          throw new Error("A file with that path already exists.");
+        }
+        await ensureFolders(parentWorkspacePath(name));
+        const { data, error } = await supabase
+          .from("workspace_files")
+          .update({ name })
+          .eq("id", activeFile.id)
+          .eq("user_id", activeFile.user_id)
+          .select()
+          .single();
+        if (error) throw new Error(workspaceErrorMessage(error));
+        queryClient.setQueryData<WorkspaceFile[]>(filesQueryKey, (current) => current?.map((file) => file.id === data.id ? data : file) ?? []);
+        setSelectedFolder(parentWorkspacePath(name));
+        toast.success(`Renamed to ${name}`);
+      } else if (dialog === "delete-file" && activeFile) {
+        await deleteFileById(activeFile.id);
+        toast.success("File deleted");
+      } else if (dialog === "delete-folder" && dialogFolder) {
+        await deleteFolderTree(dialogFolder);
+        toast.success("Folder and its contents deleted");
+      }
+      setDialog(null);
+      setFilesOpen(false);
+    } catch (error) {
+      setDialogError(error instanceof Error ? error.message : "The change could not be saved.");
+    } finally {
+      setDialogPending(false);
     }
-    setDialogPending(true);
-    const { data, error } = await supabase
-      .from("workspace_files")
-      .insert({ name, content: initialFileContent(name), user_id: user.id })
-      .select()
-      .single();
-    setDialogPending(false);
-    if (error) return setDialogError(workspaceErrorMessage(error));
-    queryClient.setQueryData<WorkspaceFile[]>(["workspace-files", user.id], (current) => [data, ...(current ?? [])]);
-    setSnapshots((current) => ({ ...current, [data.id]: { content: data.content } }));
-    setActiveId(data.id);
-    setDialog(null);
-    setFilesOpen(false);
-    toast.success(`${name} created`);
-  };
-
-  const renameFile = async () => {
-    if (!activeFile) return;
-    const parsed = fileNameSchema.safeParse(dialogName);
-    if (!parsed.success) return setDialogError(parsed.error.issues[0]?.message ?? "Enter a valid file name.");
-    const name = parsed.data;
-    if (files.some((file) => file.id !== activeFile.id && file.name.toLowerCase() === name.toLowerCase())) {
-      return setDialogError("A file with that name already exists.");
-    }
-    setDialogPending(true);
-    const { data, error } = await supabase
-      .from("workspace_files")
-      .update({ name })
-      .eq("id", activeFile.id)
-      .eq("user_id", activeFile.user_id)
-      .select()
-      .single();
-    setDialogPending(false);
-    if (error) return setDialogError(workspaceErrorMessage(error));
-    queryClient.setQueryData<WorkspaceFile[]>(["workspace-files", user.id], (current) =>
-      current?.map((file) => (file.id === data.id ? data : file)) ?? [],
-    );
-    setDialog(null);
-    toast.success(`Renamed to ${name}`);
-  };
-
-  const deleteFile = async () => {
-    if (!activeFile) return;
-    setDialogPending(true);
-    const { error } = await supabase
-      .from("workspace_files")
-      .delete()
-      .eq("id", activeFile.id)
-      .eq("user_id", activeFile.user_id);
-    setDialogPending(false);
-    if (error) return setDialogError(workspaceErrorMessage(error));
-    const deletedId = activeFile.id;
-    const remaining = files.filter((file) => file.id !== deletedId);
-    queryClient.setQueryData<WorkspaceFile[]>(["workspace-files", user.id], remaining);
-    setSnapshots((current) => {
-      const next = { ...current };
-      delete next[deletedId];
-      return next;
-    });
-    setActiveId(remaining[0]?.id ?? null);
-    setDialog(null);
-    setChunks([]);
-    setResultMessage(null);
-    toast.success("File deleted");
   };
 
   const downloadFile = () => {
@@ -249,62 +409,282 @@ export function Workspace() {
     const url = URL.createObjectURL(new Blob([activeFile.content], { type: "text/plain;charset=utf-8" }));
     const anchor = document.createElement("a");
     anchor.href = url;
-    anchor.download = activeFile.name;
+    anchor.download = baseWorkspaceName(activeFile.name);
     anchor.click();
     URL.revokeObjectURL(url);
   };
-
-  const appendOutput = useCallback((chunk: { stream: "stdout" | "stderr"; text: string }) => {
-    chunkIdRef.current += 1;
-    const id = chunkIdRef.current;
-    setChunks((current) => [...current, { ...chunk, id }]);
-  }, []);
 
   const handleSignOut = async () => {
     await saveAllDirty();
     await signOut();
   };
 
-  const runCode = async () => {
-    if (!activeFile || isRunning) return;
-    if (!activeFile.name.endsWith(".py")) {
-      toast.error("Choose a .py file to run.");
-      return;
-    }
-    setResultMessage(null);
+  const finishRun = useCallback((result: PythonRunResult, startedAt: number, destination: OutputDestination) => {
+    const elapsed = ((performance.now() - startedAt) / 1000).toFixed(1);
+    const message = result === "success"
+      ? `Finished successfully · ${elapsed}s`
+      : result === "error"
+        ? `Stopped with an error · ${elapsed}s`
+        : result === "stopped"
+          ? "Execution stopped by you."
+          : "Execution timed out.";
+    if (destination === "console") setResultMessage(message);
+    else appendTerminal(message, result === "success" ? "muted" : "stderr");
+  }, [appendTerminal]);
+
+  const executeFile = async (file: WorkspaceFile, destination: OutputDestination) => {
+    if (isRunning || !file.name.endsWith(".py")) return;
     const saved = await saveAllDirty();
     if (!saved) {
-      setResultMessage("Save your changes successfully before running.");
+      if (destination === "console") setResultMessage("Save your changes successfully before running.");
+      else appendTerminal("Save your changes successfully before running.", "stderr");
       return;
     }
-
     const session = sessionRef.current ?? new PythonSession();
     sessionRef.current = session;
     const startedAt = performance.now();
-    setChunks([]);
+    if (destination === "console") {
+      setChunks([]);
+      setResultMessage(null);
+    }
     setIsRunning(true);
     setRuntimeStatus("loading");
     const result = await session.run(
       {
-        entry: activeFile.name,
+        mode: "file",
+        entry: file.name,
         input: programInput,
         files: files.map(({ name, content }) => ({ name, content })),
+        cwd: destination === "terminal" ? terminalCwd : parentWorkspacePath(file.name),
       },
       {
-        onOutput: appendOutput,
+        onOutput: (chunk) => destination === "console" ? appendOutput(chunk) : appendTerminal(chunk.text, chunk.stream),
         onStatus: setRuntimeStatus,
       },
     );
-    const elapsed = ((performance.now() - startedAt) / 1000).toFixed(1);
     setIsRunning(false);
     setRuntimeStatus("idle");
-    if (result === "success") setResultMessage(`Finished successfully · ${elapsed}s`);
-    if (result === "error") setResultMessage(`Stopped with an error · ${elapsed}s`);
-    if (result === "stopped") setResultMessage("Execution stopped by you.");
-    if (result === "timeout") {
-      appendOutput({ stream: "stderr", text: "Execution stopped after 60 seconds." });
-      setResultMessage("Execution timed out · 60s limit");
+    finishRun(result, startedAt, destination);
+  };
+
+  const runNotebookCells = async (indexes?: number[]) => {
+    if (!activeFile || !activeFile.name.endsWith(".ipynb") || isRunning) return;
+    let document;
+    try {
+      document = parseNotebook(activeFile.content);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "This notebook could not be read.");
+      return;
     }
+    const requested = indexes ?? document.cells.map((_, index) => index);
+    const codeCells = requested.filter((index) => document.cells[index]?.cell_type === "code");
+    if (codeCells.length === 0) return;
+    const saved = await saveAllDirty();
+    if (!saved) return setResultMessage("Save your changes successfully before running.");
+
+    const notebookFileId = activeFile.id;
+    const session = sessionRef.current ?? new PythonSession();
+    sessionRef.current = session;
+    const startedAt = performance.now();
+    const runAll = indexes === undefined;
+    let lastResult: PythonRunResult = "success";
+    setChunks([]);
+    setResultMessage(null);
+    setIsRunning(true);
+    setRuntimeStatus("loading");
+
+    for (const index of codeCells) {
+      const cell = document.cells[index];
+      if (!cell || cell.cell_type !== "code") continue;
+      setRunningCell(index);
+      const cellOutput: ConsoleChunk[] = [];
+      lastResult = await session.run(
+        {
+          mode: "cell",
+          code: cell.source,
+          reset: runAll && index === codeCells[0],
+          input: programInput,
+          files: files.map(({ name, content }) => ({ name, content })),
+          cwd: parentWorkspacePath(activeFile.name),
+        },
+        {
+          onOutput: (chunk) => { cellOutput.push(chunk); appendOutput(chunk); },
+          onStatus: setRuntimeStatus,
+        },
+      );
+      executionCountRef.current += 1;
+      const executionCount = executionCountRef.current;
+      updateFileContent(notebookFileId, (content) => updateNotebookCell(content, index, (current) => {
+        if (current.cell_type !== "code") return current;
+        const outputs = cellOutput.map((chunk) => ({ output_type: "stream", name: chunk.stream, text: `${chunk.text}\n` }));
+        return { ...current, outputs, execution_count: executionCount };
+      }));
+      if (lastResult !== "success") break;
+    }
+
+    setRunningCell(null);
+    setIsRunning(false);
+    setRuntimeStatus("idle");
+    finishRun(lastResult, startedAt, "console");
+  };
+
+  const restartNotebook = () => {
+    sessionRef.current?.stop();
+    sessionRef.current = null;
+    executionCountRef.current = 0;
+    toast.success("Notebook kernel restarted. Variables and installed packages were cleared.");
+  };
+
+  const installPackages = async (packages: string[]) => {
+    if (packages.length === 0) throw new Error("Name at least one package, for example: pip install requests");
+    const saved = await saveAllDirty();
+    if (!saved) throw new Error("Save your changes successfully before installing packages.");
+    const session = sessionRef.current ?? new PythonSession();
+    sessionRef.current = session;
+    setIsRunning(true);
+    setRuntimeStatus("loading");
+    const result = await session.run(
+      {
+        mode: "install",
+        packages,
+        input: "",
+        files: files.map(({ name, content }) => ({ name, content })),
+        cwd: terminalCwd,
+      },
+      {
+        onOutput: (chunk) => appendTerminal(chunk.text, chunk.stream),
+        onStatus: setRuntimeStatus,
+      },
+    );
+    setIsRunning(false);
+    setRuntimeStatus("idle");
+    if (result !== "success") throw new Error(result === "stopped" ? "Package installation stopped." : "Package installation failed. Use a pure-Python or Pyodide-compatible package.");
+  };
+
+  const executeTerminalCommand = async (command: string) => {
+    let tokens: string[];
+    try {
+      tokens = tokenizeCommand(command);
+    } catch (error) {
+      appendTerminal(error instanceof Error ? error.message : "That command could not be read.", "stderr");
+      return;
+    }
+    const commandName = tokens[0];
+    if (!commandName) return;
+    if (commandName === "clear") {
+      setTerminalLines([]);
+      return;
+    }
+    appendTerminal(`${terminalPrompt(terminalCwd)} $ ${command}`, "command");
+
+    try {
+      if (commandName === "python" && tokens[1] === "-m" && tokens[2] === "pip") {
+        tokens = ["pip", ...tokens.slice(3)];
+      }
+      const action = tokens[0];
+      if (action === "help") {
+        appendTerminal([
+          "Available commands:",
+          "  ls [path]              list files and folders",
+          "  cd <path>              change folder (use .. for parent)",
+          "  pwd                    show current folder",
+          "  mkdir <path>           create a folder and missing parents",
+          "  touch <path>           create an empty file",
+          "  cat <path>             print a saved file",
+          "  rm <path>              delete a file",
+          "  rm -r <path>           delete a folder and its contents",
+          "  python <file.py>       run a Python file",
+          "  pip install <packages> install browser-compatible packages",
+          "  pip install -r <file>  install from a requirements file",
+          "  clear                  clear this terminal",
+        ].join("\n"), "muted");
+      } else if (action === "pwd") {
+        appendTerminal(terminalPrompt(terminalCwd));
+      } else if (action === "ls") {
+        const path = resolveWorkspacePath(terminalCwd, tokens[1] ?? "");
+        const fileAtPath = files.find((file) => file.name === path);
+        if (fileAtPath) {
+          appendTerminal(baseWorkspaceName(fileAtPath.name));
+        } else {
+          const knownFolders = new Set(folders.map((folder) => folder.name));
+          for (const file of files) {
+            let parent = parentWorkspacePath(file.name);
+            while (parent) {
+              knownFolders.add(parent);
+              parent = parentWorkspacePath(parent);
+            }
+          }
+          if (path && !knownFolders.has(path)) throw new Error(`ls: ${path}: folder not found`);
+          const childFolders = [...knownFolders].filter((name) => parentWorkspacePath(name) === path).sort();
+          const childFiles = files.filter((file) => parentWorkspacePath(file.name) === path).map((file) => baseWorkspaceName(file.name)).sort();
+          const listing = [...childFolders.map((name) => `${baseWorkspaceName(name)}/`), ...childFiles];
+          appendTerminal(listing.join("  ") || "(empty)", "muted");
+        }
+      } else if (action === "cd") {
+        const path = resolveWorkspacePath(terminalCwd, tokens[1] ?? "");
+        const exists = !path || folders.some((folder) => folder.name === path) || files.some((file) => isWorkspaceDescendant(file.name, path));
+        if (!exists) throw new Error(`cd: ${path}: folder not found`);
+        setTerminalCwd(path);
+        setSelectedFolder(path);
+      } else if (action === "mkdir") {
+        if (!tokens[1]) throw new Error("mkdir: enter a folder path");
+        const path = resolveWorkspacePath(terminalCwd, tokens[1]);
+        const folder = await createFolderAtPath(path);
+        appendTerminal(`Created ${folder.name}/`, "muted");
+      } else if (action === "touch") {
+        if (!tokens[1]) throw new Error("touch: enter a file path");
+        const path = resolveWorkspacePath(terminalCwd, tokens[1]);
+        if (!files.some((file) => file.name === path)) await createFileAtPath(path, "", false);
+        appendTerminal(`Created ${path}`, "muted");
+      } else if (action === "cat") {
+        if (!tokens[1]) throw new Error("cat: enter a file path");
+        const path = resolveWorkspacePath(terminalCwd, tokens[1]);
+        const file = files.find((item) => item.name === path);
+        if (!file) throw new Error(`cat: ${path}: file not found`);
+        appendTerminal(file.content || "(empty file)");
+      } else if (action === "rm") {
+        const recursive = tokens[1] === "-r";
+        const target = recursive ? tokens[2] : tokens[1];
+        if (!target) throw new Error("rm: enter a file or folder path");
+        const path = resolveWorkspacePath(terminalCwd, target);
+        if (!path) throw new Error("rm: the workspace root cannot be deleted");
+        const file = files.find((item) => item.name === path);
+        if (file && !recursive) await deleteFileById(file.id);
+        else if (recursive) await deleteFolderTree(path);
+        else throw new Error(`rm: ${path}: file not found (use rm -r for folders)`);
+        appendTerminal(`Removed ${path}`, "muted");
+      } else if (action === "python") {
+        if (!tokens[1]) throw new Error("python: enter a .py file to run");
+        const path = resolveWorkspacePath(terminalCwd, tokens[1]);
+        const file = files.find((item) => item.name === path);
+        if (!file || !file.name.endsWith(".py")) throw new Error(`python: ${path}: Python file not found`);
+        await executeFile(file, "terminal");
+      } else if (action === "pip" && tokens[1] === "install") {
+        const args = tokens.slice(2);
+        let packages: string[];
+        if (args[0] === "-r") {
+          if (!args[1]) throw new Error("pip install -r: enter a requirements file");
+          const path = resolveWorkspacePath(terminalCwd, args[1]);
+          const requirements = files.find((file) => file.name === path);
+          if (!requirements) throw new Error(`Requirements file not found: ${path}`);
+          packages = requirements.content.split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !line.startsWith("#"));
+        } else {
+          packages = args.filter((argument) => !argument.startsWith("-"));
+        }
+        await installPackages(packages);
+      } else {
+        throw new Error(`${action}: command not found. Type help for browser-terminal commands.`);
+      }
+    } catch (error) {
+      appendTerminal(error instanceof Error ? error.message : "The command failed.", "stderr");
+    }
+  };
+
+  const runCode = async () => {
+    if (!activeFile || isRunning) return;
+    if (activeFile.name.endsWith(".ipynb")) await runNotebookCells();
+    else if (activeFile.name.endsWith(".py")) await executeFile(activeFile, "console");
+    else toast.error("Choose a .py file or .ipynb notebook to run.");
   };
 
   useEffect(() => {
@@ -323,7 +703,7 @@ export function Workspace() {
     return () => window.removeEventListener("keydown", handleKeyDown);
   });
 
-  if (isLoading) {
+  if (filesLoading || foldersLoading) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-workspace text-paper">
         <div className="text-center"><LoaderCircle className="mx-auto h-6 w-6 animate-spin text-lime" /><p className="mt-4 text-sm text-paper/55">Opening your private workspace…</p></div>
@@ -331,6 +711,7 @@ export function Workspace() {
     );
   }
 
+  const loadError = filesError ?? foldersError;
   if (loadError) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-paper px-5">
@@ -338,6 +719,10 @@ export function Workspace() {
       </main>
     );
   }
+
+  const isNotebook = activeFile?.name.endsWith(".ipynb") ?? false;
+  const ActiveIcon = isNotebook ? BookOpen : FileCode2;
+  const deleteTitle = dialog === "delete-folder" ? dialogFolder : activeFile?.name;
 
   return (
     <main className="flex h-[100dvh] min-h-[600px] flex-col overflow-hidden bg-paper">
@@ -348,47 +733,58 @@ export function Workspace() {
         </div>
         <div className="flex items-center gap-3">
           <div className="hidden text-right sm:block">
-            <p className="max-w-48 truncate text-xs font-medium">{user?.email}</p>
+            <p className="max-w-48 truncate text-xs font-medium">{user.email}</p>
             <p className="mt-0.5 flex items-center justify-end gap-1.5 text-[0.62rem] text-muted-foreground"><span className="h-1.5 w-1.5 rounded-full bg-moss" /> Private account</p>
           </div>
-          <button onClick={() => void handleSignOut()} className="flex h-9 items-center gap-2 rounded-lg border border-workspace/10 px-3 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground" title="Sign out">
-            <LogOut className="h-3.5 w-3.5" /><span className="hidden sm:inline">Sign out</span>
-          </button>
+          <button onClick={() => void handleSignOut()} className="flex h-9 items-center gap-2 rounded-lg border border-workspace/10 px-3 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground" title="Sign out"><LogOut className="h-3.5 w-3.5" /><span className="hidden sm:inline">Sign out</span></button>
         </div>
       </header>
 
       <div className="relative flex min-h-0 flex-1">
         {filesOpen && <button aria-label="Close file list overlay" onClick={() => setFilesOpen(false)} className="absolute inset-0 z-30 bg-workspace/35 md:hidden" />}
         <div className={cn("absolute inset-y-0 left-0 z-40 w-72 md:relative md:z-auto md:block md:w-64", filesOpen ? "block" : "hidden")}>
-          <FileSidebar files={files} activeId={activeId} dirtyIds={dirtyIds} onSelect={(id) => { setActiveId(id); setFilesOpen(false); }} onNew={() => openDialog("new")} onClose={() => setFilesOpen(false)} />
+          <FileSidebar
+            files={files}
+            folders={folders}
+            activeId={activeId}
+            dirtyIds={dirtyIds}
+            selectedFolder={selectedFolder}
+            onSelect={(id) => {
+              const file = files.find((item) => item.id === id);
+              setActiveId(id);
+              if (file) setSelectedFolder(parentWorkspacePath(file.name));
+              setFilesOpen(false);
+            }}
+            onSelectFolder={setSelectedFolder}
+            onNewFile={(parent) => openDialog("new-file", parent)}
+            onNewFolder={(parent) => openDialog("new-folder", parent)}
+            onDeleteFolder={(path) => openDialog("delete-folder", path)}
+            onClose={() => setFilesOpen(false)}
+          />
         </div>
 
         <section className="flex min-w-0 flex-1 flex-col bg-workspace">
           <div className="flex min-h-13 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-paper/10 px-3 py-2 text-paper sm:px-4">
             <div className="flex min-w-0 items-center gap-2.5">
-              <FileCode2 className="h-4 w-4 shrink-0 text-lime" />
+              <ActiveIcon className="h-4 w-4 shrink-0 text-lime" />
               <span className="truncate font-mono text-xs">{activeFile?.name ?? "No file selected"}</span>
-              {activeFile && (
-                <span className={cn("hidden items-center gap-1.5 text-[0.62rem] sm:flex", activeDirty ? "text-clay" : "text-paper/40")}>
-                  {activeSaving ? <LoaderCircle className="h-3 w-3 animate-spin" /> : !activeDirty && <Check className="h-3 w-3" />}
-                  {activeSaving ? "Saving…" : activeDirty ? "Unsaved" : "Saved"}
-                </span>
-              )}
+              {activeFile && <span className={cn("hidden items-center gap-1.5 text-[0.62rem] sm:flex", activeDirty ? "text-clay" : "text-paper/40")}>
+                {activeSaving ? <LoaderCircle className="h-3 w-3 animate-spin" /> : !activeDirty && <Check className="h-3 w-3" />}
+                {activeSaving ? "Saving…" : activeDirty ? "Unsaved" : "Saved"}
+              </span>}
             </div>
             <div className="flex items-center gap-1">
-              {activeFile && (
-                <>
-                  <button onClick={() => activeFile && void saveFile(activeFile)} disabled={!activeDirty || activeSaving} className="rounded-lg p-2 text-paper/50 hover:bg-paper/10 hover:text-paper disabled:opacity-25" title="Save (Ctrl/Cmd+S)" aria-label="Save file"><Save className="h-3.5 w-3.5" /></button>
-                  <button onClick={downloadFile} className="rounded-lg p-2 text-paper/50 hover:bg-paper/10 hover:text-paper" title="Download file" aria-label="Download file"><Download className="h-3.5 w-3.5" /></button>
-                  <button onClick={() => openDialog("rename")} className="rounded-lg p-2 text-paper/50 hover:bg-paper/10 hover:text-paper" title="Rename file" aria-label="Rename file"><FilePenLine className="h-3.5 w-3.5" /></button>
-                  <button onClick={() => openDialog("delete")} className="rounded-lg p-2 text-paper/50 hover:bg-destructive/20 hover:text-console-error" title="Delete file" aria-label="Delete file"><Trash2 className="h-3.5 w-3.5" /></button>
-                  <div className="mx-1 h-5 w-px bg-paper/10" />
-                </>
-              )}
+              {activeFile && <>
+                <button onClick={() => void saveFile(activeFile)} disabled={!activeDirty || activeSaving} className="rounded-lg p-2 text-paper/50 hover:bg-paper/10 hover:text-paper disabled:opacity-25" title="Save (Ctrl/Cmd+S)" aria-label="Save file"><Save className="h-3.5 w-3.5" /></button>
+                <button onClick={downloadFile} className="rounded-lg p-2 text-paper/50 hover:bg-paper/10 hover:text-paper" title="Download file" aria-label="Download file"><Download className="h-3.5 w-3.5" /></button>
+                <button onClick={() => openDialog("rename-file")} className="rounded-lg p-2 text-paper/50 hover:bg-paper/10 hover:text-paper" title="Rename or move file" aria-label="Rename file"><FilePenLine className="h-3.5 w-3.5" /></button>
+                <button onClick={() => openDialog("delete-file")} className="rounded-lg p-2 text-paper/50 hover:bg-destructive/20 hover:text-console-error" title="Delete file" aria-label="Delete file"><Trash2 className="h-3.5 w-3.5" /></button>
+                <div className="mx-1 h-5 w-px bg-paper/10" />
+              </>}
               {isRunning ? (
                 <Button onClick={() => sessionRef.current?.stop()} size="sm" variant="destructive" className="h-8 rounded-lg px-3 text-xs"><Square className="h-3 w-3 fill-current" /> Stop</Button>
               ) : (
-                <Button onClick={() => void runCode()} disabled={!activeFile || !activeFile.name.endsWith(".py")} size="sm" className="h-8 rounded-lg px-3.5 text-xs"><Play className="h-3 w-3 fill-current" /> Run <span className="ml-1 hidden text-[0.58rem] font-normal opacity-55 xl:inline">⌘↵</span></Button>
+                <Button onClick={() => void runCode()} disabled={!activeFile || (!activeFile.name.endsWith(".py") && !isNotebook)} size="sm" className="h-8 rounded-lg px-3.5 text-xs"><Play className="h-3 w-3 fill-current" /> {isNotebook ? "Run all" : "Run"} <span className="ml-1 hidden text-[0.58rem] font-normal opacity-55 xl:inline">⌘↵</span></Button>
               )}
             </div>
           </div>
@@ -398,33 +794,63 @@ export function Workspace() {
               {activeFile ? (
                 <ClientOnly>
                   <Suspense fallback={<div className="flex h-full items-center justify-center text-xs text-paper/40"><LoaderCircle className="mr-2 h-4 w-4 animate-spin" /> Loading editor…</div>}>
-                    <CodeEditor key={activeFile.id} value={activeFile.content} onChange={updateActiveContent} fileName={activeFile.name} />
+                    {isNotebook ? (
+                      <NotebookEditor
+                        key={activeFile.id}
+                        value={activeFile.content}
+                        onChange={(content) => updateFileContent(activeFile.id, content)}
+                        fileName={activeFile.name}
+                        onRunCell={(index) => void runNotebookCells([index])}
+                        onRunAll={() => void runNotebookCells()}
+                        onRestart={restartNotebook}
+                        isRunning={isRunning}
+                        runningCell={runningCell}
+                      />
+                    ) : (
+                      <CodeEditor key={activeFile.id} value={activeFile.content} onChange={(content) => updateFileContent(activeFile.id, content)} fileName={activeFile.name} />
+                    )}
                   </Suspense>
                 </ClientOnly>
               ) : (
                 <div className="flex h-full items-center justify-center p-6 text-center text-paper">
-                  <div><div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-paper/10 bg-paper/5"><Plus className="h-5 w-5 text-lime" /></div><h2 className="mt-5 font-serif text-3xl">Start with a blank canvas.</h2><p className="mt-2 text-xs text-paper/45">Create as many Python files as you need.</p><Button onClick={() => openDialog("new")} className="mt-6"><Plus className="h-4 w-4" /> Create your first file</Button></div>
+                  <div><div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-paper/10 bg-paper/5"><Plus className="h-5 w-5 text-lime" /></div><h2 className="mt-5 font-serif text-3xl">Start with a blank canvas.</h2><p className="mt-2 text-xs text-paper/45">Create Python files, notebooks, and nested project folders.</p><div className="mt-6 flex justify-center gap-2"><Button onClick={() => openDialog("new-file", "")}><Plus className="h-4 w-4" /> Create a file</Button><Button variant="outline" onClick={() => openDialog("new-folder", "")} className="border-paper/15 bg-paper/5 text-paper hover:bg-paper/10 hover:text-paper"><FolderPlus className="h-4 w-4" /> Create a folder</Button></div></div>
                 </div>
               )}
             </div>
-            <ConsolePanel chunks={chunks} input={programInput} onInputChange={setProgramInput} onClear={() => { setChunks([]); setResultMessage(null); }} isRunning={isRunning} runtimeStatus={runtimeStatus} resultMessage={resultMessage} />
+            <ConsolePanel
+              chunks={chunks}
+              input={programInput}
+              onInputChange={setProgramInput}
+              onClear={() => {
+                if (panel === "console") { setChunks([]); setResultMessage(null); }
+                else setTerminalLines([]);
+              }}
+              isRunning={isRunning}
+              runtimeStatus={runtimeStatus}
+              resultMessage={resultMessage}
+              panel={panel}
+              onPanelChange={setPanel}
+              terminalLines={terminalLines}
+              terminalCwd={terminalCwd}
+              onTerminalCommand={executeTerminalCommand}
+            />
           </div>
         </section>
       </div>
 
       <Dialog open={dialog !== null} onOpenChange={(open) => !open && setDialog(null)}>
         <DialogContent className="border-workspace/10 bg-paper sm:rounded-2xl">
-          {dialog === "delete" ? (
+          {dialog === "delete-file" || dialog === "delete-folder" ? (
             <>
-              <DialogHeader><DialogTitle className="font-serif text-2xl">Delete {activeFile?.name}?</DialogTitle><DialogDescription className="leading-6">This permanently removes the file and its code. This cannot be undone.</DialogDescription></DialogHeader>
+              <DialogHeader><DialogTitle className="font-serif text-2xl">Delete {deleteTitle}?</DialogTitle><DialogDescription className="leading-6">{dialog === "delete-folder" ? "This permanently removes the folder, every nested folder, and every file inside it. This cannot be undone." : "This permanently removes the file and its code. This cannot be undone."}</DialogDescription></DialogHeader>
               {dialogError && <p role="alert" className="text-sm text-destructive">{dialogError}</p>}
-              <DialogFooter className="gap-2"><Button variant="outline" onClick={() => setDialog(null)}>Keep file</Button><Button variant="destructive" disabled={dialogPending} onClick={() => void deleteFile()}>{dialogPending ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />} Delete file</Button></DialogFooter>
+              <DialogFooter className="gap-2"><Button variant="outline" onClick={() => setDialog(null)}>Keep {dialog === "delete-folder" ? "folder" : "file"}</Button><Button variant="destructive" disabled={dialogPending} onClick={() => void submitDialog()}>{dialogPending ? <LoaderCircle className="h-4 w-4 animate-spin" /> : dialog === "delete-folder" ? <Folder className="h-4 w-4" /> : <Trash2 className="h-4 w-4" />} Delete {dialog === "delete-folder" ? "folder" : "file"}</Button></DialogFooter>
             </>
           ) : (
-            <form onSubmit={(event) => { event.preventDefault(); void (dialog === "new" ? createFile() : renameFile()); }}>
-              <DialogHeader><DialogTitle className="font-serif text-2xl">{dialog === "new" ? "Create a new file" : "Rename file"}</DialogTitle><DialogDescription className="leading-6">{dialog === "new" ? "Use .py for Python, or add .txt, .md, .json and .csv files to your project." : "Choose a unique name with the same supported file extensions."}</DialogDescription></DialogHeader>
-              <div className="my-6 space-y-2"><Label htmlFor="file-name">File name</Label><Input id="file-name" value={dialogName} onChange={(event) => setDialogName(event.target.value)} autoFocus className="h-11 bg-card font-mono text-sm" />{dialogError && <p role="alert" className="text-sm leading-5 text-destructive">{dialogError}</p>}</div>
-              <DialogFooter className="gap-2"><Button type="button" variant="outline" onClick={() => setDialog(null)}>Cancel</Button><Button type="submit" disabled={dialogPending}>{dialogPending ? <LoaderCircle className="h-4 w-4 animate-spin" /> : dialog === "new" ? <Plus className="h-4 w-4" /> : <FilePenLine className="h-4 w-4" />}{dialog === "new" ? "Create file" : "Save name"}</Button></DialogFooter>
+            <form onSubmit={(event) => { event.preventDefault(); void submitDialog(); }}>
+              <DialogHeader><DialogTitle className="font-serif text-2xl">{dialog === "new-file" ? "Create a new file" : dialog === "new-folder" ? "Create a nested folder" : "Rename or move file"}</DialogTitle><DialogDescription className="leading-6">{dialog === "new-file" ? "Use .py for Python or .ipynb for a notebook. Add folders with paths like projects/demo/main.py." : dialog === "new-folder" ? "Use / to create folders inside folders, such as projects/experiments." : "Change the name or move the file by editing its full workspace path."}</DialogDescription></DialogHeader>
+              <div className="my-6 space-y-2"><Label htmlFor="workspace-path">{dialog === "new-folder" ? "Folder path" : "File path"}</Label><Input id="workspace-path" value={dialogName} onChange={(event) => setDialogName(event.target.value)} autoFocus className="h-11 bg-card font-mono text-sm" />{dialogError && <p role="alert" className="text-sm leading-5 text-destructive">{dialogError}</p>}</div>
+              <DialogFooter className="gap-2"><Button type="button" variant="outline" onClick={() => setDialog(null)}>Cancel</Button><Button type="submit" disabled={dialogPending}>{dialogPending ? <LoaderCircle className="h-4 w-4 animate-spin" /> : dialog === "rename-file" ? <FilePenLine className="h-4 w-4" /> : dialog === "new-folder" ? <FolderPlus className="h-4 w-4" /> : <Plus className="h-4 w-4" />}{dialog === "new-file" ? "Create file" : dialog === "new-folder" ? "Create folder" : "Save path"}</Button></DialogFooter>
             </form>
           )}
         </DialogContent>

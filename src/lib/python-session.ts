@@ -5,11 +5,19 @@ export type ConsoleChunk = {
 
 export type PythonRunResult = "success" | "error" | "stopped" | "timeout";
 
-type RunRequest = {
-  entry: string;
+type RuntimeFile = { name: string; content: string };
+type SharedRunRequest = {
   input: string;
-  files: Array<{ name: string; content: string }>;
+  files: RuntimeFile[];
+  cwd: string;
 };
+
+export type PythonRunRequest = SharedRunRequest &
+  (
+    | { mode: "file"; entry: string }
+    | { mode: "cell"; code: string; reset: boolean }
+    | { mode: "install"; packages: string[] }
+  );
 
 type RunCallbacks = {
   onOutput: (chunk: ConsoleChunk) => void;
@@ -26,14 +34,14 @@ export class PythonSession {
   private worker: Worker | null = null;
   private stopPending: ((result: PythonRunResult) => void) | null = null;
 
-  run(request: RunRequest, callbacks: RunCallbacks): Promise<PythonRunResult> {
+  run(request: PythonRunRequest, callbacks: RunCallbacks): Promise<PythonRunResult> {
     if (this.stopPending) return Promise.resolve("error");
 
     return new Promise<PythonRunResult>((resolve) => {
       const worker = this.worker ?? new Worker(new URL("./python.worker.ts", import.meta.url));
       this.worker = worker;
       let settled = false;
-      const timeout = window.setTimeout(() => finish("timeout"), 60_000);
+      const timeout = window.setTimeout(() => finish("timeout"), request.mode === "install" ? 120_000 : 60_000);
 
       const finish = (result: PythonRunResult) => {
         if (settled) return;

@@ -185,8 +185,14 @@ shutil.copytree(${JSON.stringify(seedPath)}, ${JSON.stringify(packagePath)}, dir
 shutil.rmtree(${JSON.stringify(seedPath)}, ignore_errors=True)`,
       );
     })().catch((error: unknown) => {
-      packageStoragePromise = null;
-      throw error;
+      // The package manifest below is the durable fallback. Do not block
+      // Python startup just because the optional IDBFS cache is unavailable.
+      scope.postMessage({
+        type: "output",
+        stream: "stderr",
+        text: `Persistent package cache unavailable; saved packages will be reinstalled when Python starts: ${error instanceof Error ? error.message : String(error)}`,
+      });
+      packageStoragePromise = Promise.resolve();
     });
   }
   return packageStoragePromise;

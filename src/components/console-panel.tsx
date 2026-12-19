@@ -20,6 +20,8 @@ export function ConsolePanel({
   terminalLines,
   terminalCwd,
   onTerminalCommand,
+  width,
+  onWidthChange,
 }: {
   chunks: DisplayChunk[];
   input: string;
@@ -33,18 +35,27 @@ export function ConsolePanel({
   terminalLines: TerminalLine[];
   terminalCwd: string;
   onTerminalCommand: (command: string) => Promise<void>;
+  width: number;
+  onWidthChange: (width: number) => void;
 }) {
   return (
-    <section className="flex min-h-[360px] w-full flex-col border-t border-paper/10 bg-console text-paper lg:min-h-0 lg:w-[35%] lg:min-w-[320px] lg:max-w-[440px] lg:border-l lg:border-t-0" aria-label="Python output and terminal">
+    <section style={{ width: `${width}px` }} className="flex min-h-[360px] w-full shrink-0 flex-col border-t border-paper/10 bg-console text-paper lg:min-h-0 lg:w-auto lg:min-w-[280px] lg:max-w-[640px] lg:border-l lg:border-t-0" aria-label="Python output and terminal">
       <div className="flex h-12 shrink-0 items-center justify-between border-b border-paper/10 px-3">
         <div className="flex items-center gap-1" role="tablist" aria-label="Output panel">
           <button role="tab" aria-selected={panel === "console"} onClick={() => onPanelChange("console")} className={cn("flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold", panel === "console" ? "bg-paper/10 text-paper" : "text-paper/45 hover:text-paper")}><SquareTerminal className="h-3.5 w-3.5" /> Console</button>
           <button role="tab" aria-selected={panel === "terminal"} onClick={() => onPanelChange("terminal")} className={cn("flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold", panel === "terminal" ? "bg-paper/10 text-paper" : "text-paper/45 hover:text-paper")}><Terminal className="h-3.5 w-3.5" /> Terminal</button>
           {isRunning && <LoaderCircle className="ml-1 h-3.5 w-3.5 animate-spin text-lime" aria-label="Python is running" />}
         </div>
-        <button onClick={onClear} disabled={panel === "console" ? chunks.length === 0 : terminalLines.length === 0} className="rounded-md p-2 text-paper/45 transition-colors hover:bg-paper/10 hover:text-paper disabled:opacity-30" aria-label={panel === "console" ? "Clear console" : "Clear terminal"} title={panel === "console" ? "Clear console" : "Clear terminal"}>
-          <Trash2 className="h-3.5 w-3.5" />
-        </button>
+        <div className="flex items-center gap-2">
+          <label className="hidden items-center gap-2 text-[0.6rem] text-paper/40 lg:flex" title="Adjust output panel width">
+            <span>Width</span>
+            <input type="range" min={280} max={640} step={10} value={width} onChange={(event) => onWidthChange(Number(event.target.value))} aria-label="Output panel width" className="h-1 w-20 cursor-ew-resize accent-lime" />
+            <span className="w-8 text-right font-mono tabular-nums">{width}px</span>
+          </label>
+          <button onClick={onClear} disabled={panel === "console" ? chunks.length === 0 : terminalLines.length === 0} className="rounded-md p-2 text-paper/45 transition-colors hover:bg-paper/10 hover:text-paper disabled:opacity-30" aria-label={panel === "console" ? "Clear console" : "Clear terminal"} title={panel === "console" ? "Clear console" : "Clear terminal"}>
+            <Trash2 className="h-3.5 w-3.5" />
+          </button>
+        </div>
       </div>
 
       {panel === "terminal" ? (

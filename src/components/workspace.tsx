@@ -354,7 +354,7 @@ export function Workspace() {
       setDialogFolder(path ?? null);
       setDialogName(path ?? "");
     } else {
-      setDialogName(mode === "new-file" ? suggestedFilePath(selectedFolder) : activeFile?.name ?? "");
+      setDialogName(activeFile?.name ?? "");
     }
     setDialog(mode);
   };

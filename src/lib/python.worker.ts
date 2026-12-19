@@ -135,7 +135,7 @@ print(${JSON.stringify(`Installed: ${data.packages.join(", ")}`)})
 import ast
 import builtins
 
-if ${JSON.stringify(data.reset)} or not hasattr(builtins, "_batlis_notebook_globals"):
+if ${data.reset ? "True" : "False"} or not hasattr(builtins, "_batlis_notebook_globals"):
     builtins._batlis_notebook_globals = {"__name__": "__main__"}
 
 _namespace = builtins._batlis_notebook_globals

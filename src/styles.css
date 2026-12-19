@@ -166,3 +166,12 @@
 .cm-scroller {
   overflow: auto;
 }
+
+.notebook-cell-editor .cm-editor {
+  min-height: 7rem;
+  height: auto;
+}
+
+.notebook-cell-editor .cm-content {
+  padding: 16px 0;
+}

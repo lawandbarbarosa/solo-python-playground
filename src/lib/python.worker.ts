@@ -52,6 +52,77 @@ const scope = self as unknown as {
 
 let runtimePromise: Promise<PythonRuntime> | null = null;
 let packageStoragePromise: Promise<void> | null = null;
+let packageRestorePromise: Promise<void> | null = null;
+
+const PACKAGE_DATABASE = "batlis-python-packages";
+const PACKAGE_STORE = "settings";
+const PACKAGE_KEY = "installed-requirements";
+
+function openPackageDatabase(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(PACKAGE_DATABASE, 1);
+    request.onupgradeneeded = () => {
+      const database = request.result;
+      if (!database.objectStoreNames.contains(PACKAGE_STORE)) {
+        database.createObjectStore(PACKAGE_STORE);
+      }
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error ?? new Error("Could not open browser package storage."));
+    request.onblocked = () => reject(new Error("Browser package storage is blocked by another tab."));
+  });
+}
+
+async function readSavedPackageRequirements(): Promise<string[]> {
+  const database = await openPackageDatabase();
+  try {
+    return await new Promise((resolve, reject) => {
+      const transaction = database.transaction(PACKAGE_STORE, "readonly");
+      const request = transaction.objectStore(PACKAGE_STORE).get(PACKAGE_KEY);
+      request.onsuccess = () => {
+        const value: unknown = request.result;
+        resolve(Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []);
+      };
+      request.onerror = () => reject(request.error ?? new Error("Could not read saved Python packages."));
+    });
+  } finally {
+    database.close();
+  }
+}
+
+async function savePackageRequirements(packages: string[]): Promise<void> {
+  const database = await openPackageDatabase();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const transaction = database.transaction(PACKAGE_STORE, "readwrite");
+      transaction.objectStore(PACKAGE_STORE).put(packages, PACKAGE_KEY);
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error ?? new Error("Could not save installed Python packages."));
+      transaction.onabort = () => reject(transaction.error ?? new Error("Saving installed Python packages was cancelled."));
+    });
+  } finally {
+    database.close();
+  }
+}
+
+async function restoreSavedPackages(pyodide: PythonRuntime): Promise<void> {
+  if (!packageRestorePromise) {
+    packageRestorePromise = (async () => {
+      const packages = await readSavedPackageRequirements();
+      if (packages.length === 0) return;
+
+      await pyodide.loadPackage("micropip");
+      await pyodide.runPythonAsync(`
+import micropip
+await micropip.install(${JSON.stringify(packages)}, reinstall=True)
+`);
+    })().catch((error: unknown) => {
+      packageRestorePromise = null;
+      throw error;
+    });
+  }
+  return packageRestorePromise;
+}
 
 function getRuntime(): Promise<PythonRuntime> {
   if (!runtimePromise) {
@@ -173,6 +244,7 @@ async function runPython(data: RunMessage): Promise<void> {
   scope.postMessage({ type: "status", status: "loading" });
   const pyodide = await getRuntime();
   await initializePersistentPackages(pyodide);
+  await restoreSavedPackages(pyodide);
   configureStreams(pyodide, data.input);
   syncWorkspace(pyodide, data.files);
   scope.postMessage({ type: "status", status: "running" });
@@ -198,6 +270,9 @@ print(${JSON.stringify(`Installed: ${data.packages.join(", ")}`)})
     // IDBFS writes are asynchronous; flush the installed wheels before
     // reporting success so they survive worker termination or a page reload.
     await syncPersistentFilesystem(pyodide, false);
+    const savedPackages = await readSavedPackageRequirements();
+    await savePackageRequirements([...new Set([...savedPackages, ...data.packages])]);
+    packageRestorePromise = Promise.resolve();
   } else if (data.mode === "cell") {
     const executeCell = `
 import ast

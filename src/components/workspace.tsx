@@ -12,6 +12,8 @@ import {
   LoaderCircle,
   LogOut,
   PanelLeft,
+  PanelRightClose,
+  PanelRightOpen,
   Play,
   Plus,
   Save,
@@ -82,6 +84,9 @@ export function Workspace() {
   const [runtimeStatus, setRuntimeStatus] = useState<"idle" | "loading" | "running">("idle");
   const [resultMessage, setResultMessage] = useState<string | null>(null);
   const [panel, setPanel] = useState<WorkspacePanel>("console");
+  const [outputVisible, setOutputVisible] = useState(true);
+  const [outputWidth, setOutputWidth] = useState(420);
+  const [outputSettingsLoaded, setOutputSettingsLoaded] = useState(false);
   const [terminalCwd, setTerminalCwd] = useState("");
   const [terminalLines, setTerminalLines] = useState<TerminalLine[]>([
     { id: 0, text: "Browser terminal ready. Type help to see available commands.", tone: "muted" },
@@ -141,6 +146,27 @@ export function Workspace() {
   }, [remoteFiles]);
 
   useEffect(() => () => sessionRef.current?.stop(), []);
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem("solo-python-output-layout");
+      if (saved) {
+        const settings = JSON.parse(saved) as { visible?: boolean; width?: number };
+        if (typeof settings.visible === "boolean") setOutputVisible(settings.visible);
+        if (typeof settings.width === "number" && Number.isFinite(settings.width)) {
+          setOutputWidth(Math.min(640, Math.max(280, settings.width)));
+        }
+      }
+    } catch { /* Keep the default layout when browser storage is unavailable. */ }
+    setOutputSettingsLoaded(true);
+  }, []);
+
+  useEffect(() => {
+    if (!outputSettingsLoaded) return;
+    try {
+      window.localStorage.setItem("solo-python-output-layout", JSON.stringify({ visible: outputVisible, width: outputWidth }));
+    } catch { /* Layout controls still work for this session if storage is unavailable. */ }
+  }, [outputSettingsLoaded, outputVisible, outputWidth]);
 
   const activeFile = files.find((file) => file.id === activeId) ?? null;
   const dirtyFiles = useMemo(
@@ -781,6 +807,9 @@ export function Workspace() {
                 <button onClick={() => openDialog("delete-file")} className="rounded-lg p-2 text-paper/50 hover:bg-destructive/20 hover:text-console-error" title="Delete file" aria-label="Delete file"><Trash2 className="h-3.5 w-3.5" /></button>
                 <div className="mx-1 h-5 w-px bg-paper/10" />
               </>}
+              <button onClick={() => setOutputVisible((visible) => !visible)} className="rounded-lg p-2 text-paper/50 hover:bg-paper/10 hover:text-paper" title={outputVisible ? "Hide console and terminal" : "Show console and terminal"} aria-label={outputVisible ? "Hide console and terminal" : "Show console and terminal"}>
+                {outputVisible ? <PanelRightClose className="h-3.5 w-3.5" /> : <PanelRightOpen className="h-3.5 w-3.5" />}
+              </button>
               {isRunning ? (
                 <Button onClick={() => sessionRef.current?.stop()} size="sm" variant="destructive" className="h-8 rounded-lg px-3 text-xs"><Square className="h-3 w-3 fill-current" /> Stop</Button>
               ) : (
@@ -817,7 +846,7 @@ export function Workspace() {
                 </div>
               )}
             </div>
-            <ConsolePanel
+            {outputVisible && <ConsolePanel
               chunks={chunks}
               input={programInput}
               onInputChange={setProgramInput}
@@ -833,7 +862,9 @@ export function Workspace() {
               terminalLines={terminalLines}
               terminalCwd={terminalCwd}
               onTerminalCommand={executeTerminalCommand}
-            />
+              width={outputWidth}
+              onWidthChange={setOutputWidth}
+            />}
           </div>
         </section>
       </div>

@@ -39,7 +39,7 @@ export function ConsolePanel({
   onWidthChange: (width: number) => void;
 }) {
   return (
-    <section style={{ width: `${width}px` }} className="flex min-h-[360px] w-full shrink-0 flex-col border-t border-paper/10 bg-console text-paper lg:min-h-0 lg:w-auto lg:min-w-[280px] lg:max-w-[640px] lg:border-l lg:border-t-0" aria-label="Python output and terminal">
+    <section style={{ "--output-panel-width": `${width}px` } as React.CSSProperties} className="flex min-h-[360px] w-full shrink-0 flex-col border-t border-paper/10 bg-console text-paper lg:min-h-0 lg:w-[var(--output-panel-width)] lg:min-w-[280px] lg:max-w-[640px] lg:border-l lg:border-t-0" aria-label="Python output and terminal">
       <div className="flex h-12 shrink-0 items-center justify-between border-b border-paper/10 px-3">
         <div className="flex items-center gap-1" role="tablist" aria-label="Output panel">
           <button role="tab" aria-selected={panel === "console"} onClick={() => onPanelChange("console")} className={cn("flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold", panel === "console" ? "bg-paper/10 text-paper" : "text-paper/45 hover:text-paper")}><SquareTerminal className="h-3.5 w-3.5" /> Console</button>

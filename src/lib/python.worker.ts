@@ -267,11 +267,22 @@ await micropip.install(${JSON.stringify(data.packages)})
 print(${JSON.stringify(`Installed: ${data.packages.join(", ")}`)})
 `;
     await pyodide.runPythonAsync(install);
-    // IDBFS writes are asynchronous; flush the installed wheels before
-    // reporting success so they survive worker termination or a page reload.
-    await syncPersistentFilesystem(pyodide, false);
+    // Save the requested package specifications independently of the
+    // filesystem. If IDBFS is unavailable or fails, the next worker can
+    // reinstall these packages from PyPI/Pyodide instead of losing them.
     const savedPackages = await readSavedPackageRequirements();
     await savePackageRequirements([...new Set([...savedPackages, ...data.packages])]);
+
+    try {
+      // IDBFS writes are asynchronous; flush installed wheels for fast reloads.
+      await syncPersistentFilesystem(pyodide, false);
+    } catch (error) {
+      scope.postMessage({
+        type: "output",
+        stream: "stderr",
+        text: `Package names were saved. Package files will be downloaded again next time: ${error instanceof Error ? error.message : String(error)}`,
+      });
+    }
     packageRestorePromise = Promise.resolve();
   } else if (data.mode === "cell") {
     const executeCell = `

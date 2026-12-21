@@ -788,6 +788,12 @@ export function Workspace() {
               setActiveId(id);
               openDialog("rename-file", file.name);
             }}
+            onDeleteFile={(id) => {
+              const file = files.find((item) => item.id === id);
+              if (!file) return;
+              setActiveId(id);
+              openDialog("delete-file", file.name);
+            }}
             onNewFile={(parent) => openDialog("new-file", parent)}
             onNewFolder={(parent) => openDialog("new-folder", parent)}
             onDeleteFolder={(path) => openDialog("delete-folder", path)}

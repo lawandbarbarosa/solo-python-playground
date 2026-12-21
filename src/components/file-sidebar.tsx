@@ -14,6 +14,7 @@ import {
   MoreHorizontal,
   Plus,
   Search,
+  Trash2,
   X,
 } from "lucide-react";
 
@@ -42,6 +43,7 @@ export function FileSidebar({
   onSelect,
   onSelectFolder,
   onRenameFile,
+  onDeleteFile,
   onNewFile,
   onNewFolder,
   onDeleteFolder,
@@ -55,6 +57,7 @@ export function FileSidebar({
   onSelect: (id: string) => void;
   onSelectFolder: (path: string) => void;
   onRenameFile: (id: string) => void;
+  onDeleteFile: (id: string) => void;
   onNewFile: (parent: string) => void;
   onNewFolder: (parent: string) => void;
   onDeleteFolder: (path: string) => void;
@@ -114,6 +117,7 @@ export function FileSidebar({
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-48">
             <DropdownMenuItem onSelect={() => onRenameFile(file.id)}><FilePenLine className="h-4 w-4" /> Rename file</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => onDeleteFile(file.id)} className="text-destructive focus:text-destructive"><Trash2 className="h-4 w-4" /> Delete file</DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
       </div>

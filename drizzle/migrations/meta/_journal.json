@@ -29,6 +29,13 @@
       "when": 1797686409194,
       "tag": "0003_add_nested_folders_and_notebooks",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797883290348,
+      "tag": "0004_allow_general_text_file_names",
+      "breakpoints": true
     }
   ]
 }

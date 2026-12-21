@@ -1,0 +1,2 @@
+ALTER TABLE public.workspace_files DROP CONSTRAINT workspace_files_name_format;
+ALTER TABLE public.workspace_files ADD CONSTRAINT workspace_files_name_format CHECK (name ~ '^([A-Za-z0-9_][A-Za-z0-9_.-]*/)*([A-Za-z0-9_][A-Za-z0-9_.-]*|\.[A-Za-z0-9_][A-Za-z0-9_.-]*)$');

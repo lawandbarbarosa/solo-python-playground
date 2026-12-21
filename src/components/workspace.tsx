@@ -380,7 +380,7 @@ export function Workspace() {
       setDialogFolder(path ?? null);
       setDialogName(path ?? "");
     } else {
-      setDialogName(activeFile?.name ?? "");
+      setDialogName(path ?? activeFile?.name ?? "");
     }
     setDialog(mode);
   };
@@ -411,7 +411,7 @@ export function Workspace() {
           .select()
           .single();
         if (error) throw new Error(workspaceErrorMessage(error));
-        queryClient.setQueryData<WorkspaceFile[]>(filesQueryKey, (current) => current?.map((file) => file.id === data.id ? data : file) ?? []);
+        queryClient.setQueryData<WorkspaceFile[]>(filesQueryKey, (current) => current?.map((file) => file.id === data.id ? { ...file, name: data.name, updated_at: data.updated_at } : file) ?? []);
         setSelectedFolder(parentWorkspacePath(name));
         toast.success(`Renamed to ${name}`);
       } else if (dialog === "delete-file" && activeFile) {
@@ -782,6 +782,12 @@ export function Workspace() {
               setFilesOpen(false);
             }}
             onSelectFolder={setSelectedFolder}
+            onRenameFile={(id) => {
+              const file = files.find((item) => item.id === id);
+              if (!file) return;
+              setActiveId(id);
+              openDialog("rename-file", file.name);
+            }}
             onNewFile={(parent) => openDialog("new-file", parent)}
             onNewFolder={(parent) => openDialog("new-folder", parent)}
             onDeleteFolder={(path) => openDialog("delete-folder", path)}
@@ -879,7 +885,7 @@ export function Workspace() {
             </>
           ) : (
             <form onSubmit={(event) => { event.preventDefault(); void submitDialog(); }}>
-              <DialogHeader><DialogTitle className="font-serif text-2xl">{dialog === "new-file" ? "Create a new file" : dialog === "new-folder" ? "Create a nested folder" : "Rename or move file"}</DialogTitle><DialogDescription className="leading-6">{dialog === "new-file" ? "Use .py for Python or .ipynb for a notebook. Add folders with paths like projects/demo/main.py." : dialog === "new-folder" ? "Use / to create folders inside folders, such as projects/experiments." : "Change the name or move the file by editing its full workspace path."}</DialogDescription></DialogHeader>
+              <DialogHeader><DialogTitle className="font-serif text-2xl">{dialog === "new-file" ? "Create a new file" : dialog === "new-folder" ? "Create a nested folder" : "Rename or move file"}</DialogTitle><DialogDescription className="leading-6">{dialog === "new-file" ? "Choose any text-file name, such as notes.txt, data.csv, .env, config.yaml, or README. Keep the folder prefix to create it there, for example projects/demo/.env. Python uses .py and notebooks use .ipynb." : dialog === "new-folder" ? "Use / to create folders inside folders, such as projects/experiments." : "Change the name after the last / to keep it in this folder, or edit the folder path to move it. Any text-file extension or .env is allowed."}</DialogDescription></DialogHeader>
               <div className="my-6 space-y-2"><Label htmlFor="workspace-path">{dialog === "new-folder" ? "Folder path" : "File path"}</Label><Input id="workspace-path" value={dialogName} onChange={(event) => setDialogName(event.target.value)} autoFocus className="h-11 bg-card font-mono text-sm" />{dialogError && <p role="alert" className="text-sm leading-5 text-destructive">{dialogError}</p>}</div>
               <DialogFooter className="gap-2"><Button type="button" variant="outline" onClick={() => setDialog(null)}>Cancel</Button><Button type="submit" disabled={dialogPending}>{dialogPending ? <LoaderCircle className="h-4 w-4 animate-spin" /> : dialog === "rename-file" ? <FilePenLine className="h-4 w-4" /> : dialog === "new-folder" ? <FolderPlus className="h-4 w-4" /> : <Plus className="h-4 w-4" />}{dialog === "new-file" ? "Create file" : dialog === "new-folder" ? "Create folder" : "Save path"}</Button></DialogFooter>
             </form>

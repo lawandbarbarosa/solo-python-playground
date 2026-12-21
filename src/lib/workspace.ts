@@ -36,8 +36,8 @@ export const fileNameSchema = z
   .min(1, "Enter a file name.")
   .max(240, "Keep the file path under 240 characters.")
   .regex(
-    new RegExp(`^${nestedPath}\\.(py|ipynb|txt|md|json|csv)$`),
-    "Use a valid relative path ending in .py, .ipynb, .txt, .md, .json or .csv.",
+    new RegExp(`^(${segment}/)*(${segment}|\\.${segment})$`),
+    "Use letters, numbers, dots, dashes or underscores. Any text-file extension or a name like .env is allowed; use / between folders.",
   );
 
 export const folderPathSchema = z

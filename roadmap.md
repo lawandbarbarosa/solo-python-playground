@@ -1,7 +1,6 @@
 # Current work
 
-- [ ] Build the private email-only sign-in and password-recovery flow.
-- [ ] Restrict account creation and saved files to lawandata14@gmail.com.
-- [ ] Build the multi-file Python editor with persistent saving.
-- [ ] Add in-browser Python execution, program input, output, and stop controls.
-- [ ] Test authentication, file management, saving, execution, and production checks.
+- [x] Support custom text-file names and dotfiles such as .env inside folders.
+- [x] Add a rename action beside every file and retain edited text when renaming.
+- [x] Verify TXT, CSV, YAML, and .env creation, renaming, saving, and reload persistence in the signed-in workspace.
+- [x] Run file-name and editor regression tests and check the latest build results.

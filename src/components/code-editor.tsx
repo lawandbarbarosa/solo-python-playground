@@ -70,7 +70,8 @@ export default function CodeEditor({
 
   useEffect(() => {
     onChangeRef.current = onChange;
-  }, [onChange]);
+    initialValueRef.current = value;
+  }, [onChange, value]);
 
   useEffect(() => {
     const container = containerRef.current;

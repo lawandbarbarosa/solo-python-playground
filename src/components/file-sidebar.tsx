@@ -6,6 +6,7 @@ import {
   ChevronRight,
   FileCode2,
   FileText,
+  FilePenLine,
   Folder,
   FolderOpen,
   FolderPlus,
@@ -40,6 +41,7 @@ export function FileSidebar({
   selectedFolder,
   onSelect,
   onSelectFolder,
+  onRenameFile,
   onNewFile,
   onNewFolder,
   onDeleteFolder,
@@ -52,6 +54,7 @@ export function FileSidebar({
   selectedFolder: string;
   onSelect: (id: string) => void;
   onSelectFolder: (path: string) => void;
+  onRenameFile: (id: string) => void;
   onNewFile: (parent: string) => void;
   onNewFolder: (parent: string) => void;
   onDeleteFolder: (path: string) => void;
@@ -92,22 +95,28 @@ export function FileSidebar({
     const Icon = fileIcon(file.name);
     const active = file.id === activeId;
     return (
-      <button
+      <div
         key={file.id}
-        onClick={() => onSelect(file.id)}
         className={cn(
-          "group flex min-h-9 w-full items-center gap-2 rounded-lg py-2 pr-3 text-left text-xs transition-colors",
+          "group flex min-h-9 w-full items-center rounded-lg pr-1 text-left text-xs transition-colors",
           active ? "bg-paper text-foreground shadow-xs" : "text-muted-foreground hover:bg-paper/55 hover:text-foreground",
         )}
         style={{ paddingLeft: `${12 + depth * 16}px` }}
-        aria-current={active ? "page" : undefined}
-        aria-label={file.name}
-        title={file.name}
       >
+        <button onClick={() => onSelect(file.id)} className="flex min-w-0 flex-1 items-center gap-2 rounded-lg py-2 text-left" aria-current={active ? "page" : undefined} aria-label={file.name} title={file.name}>
         <Icon className={cn("h-4 w-4 shrink-0", active ? "text-moss" : "text-muted-foreground/70")} />
         <span className="min-w-0 flex-1 truncate font-medium">{baseWorkspaceName(file.name)}</span>
         {dirtyIds.has(file.id) && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-clay" aria-label="Unsaved changes" />}
-      </button>
+        </button>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button className="shrink-0 rounded-md p-1.5 text-muted-foreground hover:bg-paper hover:text-foreground" aria-label={`File actions for ${file.name}`}><MoreHorizontal className="h-3.5 w-3.5" /></button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-48">
+            <DropdownMenuItem onSelect={() => onRenameFile(file.id)}><FilePenLine className="h-4 w-4" /> Rename file</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
     );
   };
 

@@ -1,3 +1,5 @@
+import { LocalPythonRunner, type LocalPythonConnection } from "./local-python";
+
 export type ConsoleChunk = {
   stream: "stdout" | "stderr";
   text: string;
@@ -31,10 +33,16 @@ type WorkerMessage =
   | { type: "error"; message: string };
 
 export class PythonSession {
+  private local: LocalPythonRunner | null;
+  constructor(connection?: LocalPythonConnection) {
+    this.local = connection ? new LocalPythonRunner(connection) : null;
+  }
+
   private worker: Worker | null = null;
   private stopPending: ((result: PythonRunResult) => void) | null = null;
 
   run(request: PythonRunRequest, callbacks: RunCallbacks): Promise<PythonRunResult> {
+    if (this.local) return this.local.run(request, callbacks);
     if (this.stopPending) return Promise.resolve("error");
 
     return new Promise<PythonRunResult>((resolve) => {
@@ -78,6 +86,7 @@ export class PythonSession {
   }
 
   stop(): void {
+    if (this.local) { this.local.stop(); return; }
     if (this.stopPending) {
       this.stopPending("stopped");
       return;

@@ -31,8 +31,10 @@ use the editor.
 
 ## Architecture
 
-- Python executes in a dedicated browser worker with Pyodide; user code is never sent to an app server for execution.
+- Python defaults to a dedicated Pyodide browser worker; optional paired loopback execution sends code directly to the owner’s local companion, never to an app server. Pairing tokens stay in memory and the companion validates an exact origin, loopback Host, and token because it executes with OS account permissions.
 - Workspace files live in Lovable Cloud with owner-and-email RLS checks; the UI is never the access-control boundary.
 - Account creation is restricted to the owner's email by an Auth lifecycle trigger, with no profiles table because the user chose email-only storage.
 - React CodeMirror is loaded only on the client; keep editor and Python runtime code out of the SSR import graph.
 
+
+- The downloadable Python companion uses a separate persistent virtual environment and temporary workspace; keep its HTTP contract aligned with the local runner so files, notebook cells, installs, and Stop use the same selected runtime.

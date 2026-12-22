@@ -22,6 +22,8 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { LocalPythonDialog } from "@/components/local-python-dialog";
+import type { LocalPythonConnection } from "@/lib/local-python";
 import { Brand } from "@/components/valley-mark";
 import { FileSidebar } from "@/components/file-sidebar";
 import { ConsolePanel, type DisplayChunk, type WorkspacePanel } from "@/components/console-panel";
@@ -91,6 +93,8 @@ export function Workspace() {
   const [terminalLines, setTerminalLines] = useState<TerminalLine[]>([
     { id: 0, text: "Browser terminal ready. Type help to see available commands.", tone: "muted" },
   ]);
+  const [localConnection, setLocalConnection] = useState<LocalPythonConnection | null>(null);
+  const [pythonDialogOpen, setPythonDialogOpen] = useState(false);
   const sessionRef = useRef<PythonSession | null>(null);
   const chunkIdRef = useRef(0);
   const terminalIdRef = useRef(0);
@@ -466,7 +470,7 @@ export function Workspace() {
       else appendTerminal("Save your changes successfully before running.", "stderr");
       return;
     }
-    const session = sessionRef.current ?? new PythonSession();
+    const session = sessionRef.current ?? new PythonSession(localConnection ?? undefined);
     sessionRef.current = session;
     const startedAt = performance.now();
     if (destination === "console") {
@@ -509,7 +513,7 @@ export function Workspace() {
     if (!saved) return setResultMessage("Save your changes successfully before running.");
 
     const notebookFileId = activeFile.id;
-    const session = sessionRef.current ?? new PythonSession();
+    const session = sessionRef.current ?? new PythonSession(localConnection ?? undefined);
     sessionRef.current = session;
     const startedAt = performance.now();
     const runAll = indexes === undefined;
@@ -558,14 +562,14 @@ export function Workspace() {
     sessionRef.current?.stop();
     sessionRef.current = null;
     executionCountRef.current = 0;
-    toast.success("Notebook kernel restarted. Variables and installed packages were cleared.");
+    toast.success("Notebook kernel restarted. Variables were cleared; installed packages remain available.");
   };
 
   const installPackages = async (packages: string[]) => {
     if (packages.length === 0) throw new Error("Name at least one package, for example: pip install requests");
     const saved = await saveAllDirty();
     if (!saved) throw new Error("Save your changes successfully before installing packages.");
-    const session = sessionRef.current ?? new PythonSession();
+    const session = sessionRef.current ?? new PythonSession(localConnection ?? undefined);
     sessionRef.current = session;
     setIsRunning(true);
     setRuntimeStatus("loading");
@@ -584,7 +588,7 @@ export function Workspace() {
     );
     setIsRunning(false);
     setRuntimeStatus("idle");
-    if (result !== "success") throw new Error(result === "stopped" ? "Package installation stopped." : "Package installation failed. Use a pure-Python or Pyodide-compatible package.");
+    if (result !== "success") throw new Error(result === "stopped" ? "Package installation stopped." : (localConnection ? "Package installation failed. Check the pip error above; some packages need a different Python version or Windows build tools." : "Package installation failed. Browser Python only supports compatible packages. Use Windows Python for normal pip installation."));
   };
 
   const executeTerminalCommand = async (command: string) => {
@@ -620,7 +624,7 @@ export function Workspace() {
           "  rm <path>              delete a file",
           "  rm -r <path>           delete a folder and its contents",
           "  python <file.py>       run a Python file",
-          "  pip install <packages> install browser-compatible packages",
+          localConnection ? "  pip install <packages> install using Windows Python" : "  pip install <packages> install browser-compatible packages",
           "  pip install -r <file>  install from a requirements file",
           "  clear                  clear this terminal",
         ].join("\n"), "muted");
@@ -762,6 +766,7 @@ export function Workspace() {
             <p className="max-w-48 truncate text-xs font-medium">{user.email}</p>
             <p className="mt-0.5 flex items-center justify-end gap-1.5 text-[0.62rem] text-muted-foreground"><span className="h-1.5 w-1.5 rounded-full bg-moss" /> Private account</p>
           </div>
+          <Button variant="outline" size="sm" disabled={isRunning} onClick={() => setPythonDialogOpen(true)}>{localConnection ? "Windows Python" : "Python environment"}</Button>
           <button onClick={() => void handleSignOut()} className="flex h-9 items-center gap-2 rounded-lg border border-workspace/10 px-3 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground" title="Sign out"><LogOut className="h-3.5 w-3.5" /><span className="hidden sm:inline">Sign out</span></button>
         </div>
       </header>
@@ -881,6 +886,9 @@ export function Workspace() {
         </section>
       </div>
 
+      <LocalPythonDialog open={pythonDialogOpen} onOpenChange={setPythonDialogOpen} connected={localConnection !== null}
+        onConnect={(connection) => { sessionRef.current?.stop(); sessionRef.current = null; setLocalConnection(connection); executionCountRef.current = 0; appendTerminal("Windows Python connected. pip install now uses your computer’s separate Python environment.", "muted"); }}
+        onDisconnect={() => { sessionRef.current?.stop(); sessionRef.current = null; setLocalConnection(null); executionCountRef.current = 0; appendTerminal("Switched to browser Python. Only browser-compatible packages can be installed.", "muted"); }} />
       <Dialog open={dialog !== null} onOpenChange={(open) => !open && setDialog(null)}>
         <DialogContent className="border-workspace/10 bg-paper sm:rounded-2xl">
           {dialog === "delete-file" || dialog === "delete-folder" ? (

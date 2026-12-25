@@ -2,6 +2,21 @@ import type { ConsoleChunk, PythonRunRequest, PythonRunResult } from "./python-s
 
 export type LocalPythonConnection = { token: string };
 const endpoint = "http://127.0.0.1:8765";
+export const LOCAL_PYTHON_SESSION_KEY = "solo-python-companion-token";
+
+/** Restore the paired companion after a page refresh in the same browser tab. */
+export async function restoreLocalPythonConnection(): Promise<LocalPythonConnection | null> {
+  const token = window.sessionStorage.getItem(LOCAL_PYTHON_SESSION_KEY);
+  if (!token) return null;
+  const connection = { token };
+  try {
+    const health = await localPythonRequest(connection, "/health");
+    return health.ready === true && health.runtime === "local-python" ? connection : null;
+  } catch {
+    // Keep the token for a later reload if the companion is temporarily unavailable.
+    return null;
+  }
+}
 
 export async function localPythonRequest(connection: LocalPythonConnection, path: string, body?: unknown, signal?: AbortSignal) {
   let response: Response;

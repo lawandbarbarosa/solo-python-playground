@@ -23,7 +23,7 @@ import {
 import { toast } from "sonner";
 
 import { LocalPythonDialog } from "@/components/local-python-dialog";
-import type { LocalPythonConnection } from "@/lib/local-python";
+import { LOCAL_PYTHON_SESSION_KEY, restoreLocalPythonConnection, type LocalPythonConnection } from "@/lib/local-python";
 import { Brand } from "@/components/valley-mark";
 import { FileSidebar } from "@/components/file-sidebar";
 import { ConsolePanel, type DisplayChunk, type WorkspacePanel } from "@/components/console-panel";
@@ -148,6 +148,14 @@ export function Workspace() {
       return remoteFiles.find((file) => file.name === "main.py")?.id ?? remoteFiles[0]?.id ?? null;
     });
   }, [remoteFiles]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void restoreLocalPythonConnection().then((connection) => {
+      if (!cancelled && connection) setLocalConnection(connection);
+    });
+    return () => { cancelled = true; };
+  }, []);
 
   useEffect(() => () => sessionRef.current?.stop(), []);
 
@@ -887,8 +895,8 @@ export function Workspace() {
       </div>
 
       <LocalPythonDialog open={pythonDialogOpen} onOpenChange={setPythonDialogOpen} connected={localConnection !== null}
-        onConnect={(connection) => { sessionRef.current?.stop(); sessionRef.current = null; setLocalConnection(connection); executionCountRef.current = 0; appendTerminal("Windows Python connected. pip install now uses your computer’s separate Python environment.", "muted"); }}
-        onDisconnect={() => { sessionRef.current?.stop(); sessionRef.current = null; setLocalConnection(null); executionCountRef.current = 0; appendTerminal("Switched to browser Python. Only browser-compatible packages can be installed.", "muted"); }} />
+        onConnect={(connection) => { try { window.sessionStorage.setItem(LOCAL_PYTHON_SESSION_KEY, connection.token); } catch { toast.error("Could not remember the Windows Python connection for page refreshes."); } sessionRef.current?.stop(); sessionRef.current = null; setLocalConnection(connection); executionCountRef.current = 0; appendTerminal("Windows Python connected. Your package environment will reconnect after refreshing this tab while the companion stays open.", "muted"); }}
+        onDisconnect={() => { window.sessionStorage.removeItem(LOCAL_PYTHON_SESSION_KEY); sessionRef.current?.stop(); sessionRef.current = null; setLocalConnection(null); executionCountRef.current = 0; appendTerminal("Switched to browser Python. Only browser-compatible packages can be installed.", "muted"); }} />
       <Dialog open={dialog !== null} onOpenChange={(open) => !open && setDialog(null)}>
         <DialogContent className="border-workspace/10 bg-paper sm:rounded-2xl">
           {dialog === "delete-file" || dialog === "delete-folder" ? (

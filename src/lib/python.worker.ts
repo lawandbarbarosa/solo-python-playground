@@ -269,7 +269,7 @@ os.chdir(${JSON.stringify(`/workspace${data.cwd ? `/${data.cwd}` : ""}`)})
     await pyodide.loadPackage("micropip");
     const install = `
 import micropip
-await micropip.install(${JSON.stringify(data.packages)})
+await micropip.install(${JSON.stringify(data.packages)}, reinstall=True)
 print(${JSON.stringify(`Installed: ${data.packages.join(", ")}`)})
 `;
     await pyodide.runPythonAsync(install);

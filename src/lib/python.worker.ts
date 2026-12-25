@@ -112,13 +112,29 @@ async function restoreSavedPackages(pyodide: PythonRuntime): Promise<void> {
       if (packages.length === 0) return;
 
       await pyodide.loadPackage("micropip");
-      await pyodide.runPythonAsync(`
+      try {
+        await pyodide.runPythonAsync(`
 import micropip
 await micropip.install(${JSON.stringify(packages)}, reinstall=True)
 `);
+      } catch (error) {
+        // A saved package may have acquired a dependency that has no
+        // Pyodide/WebAssembly wheel (for example, a native Rust extension).
+        // Keep that failure from preventing the entire Python workspace
+        // from starting after a refresh.
+        scope.postMessage({
+          type: "output",
+          stream: "stderr",
+          text: `Some saved packages could not be restored in browser Python: ${error instanceof Error ? error.message : String(error)}\\nThe Python workspace will still start. Use the Windows Python companion for packages that require native binaries.`,
+        });
+      }
     })().catch((error: unknown) => {
-      packageRestorePromise = null;
-      throw error;
+      // Storage or micropip initialization problems must not brick the editor.
+      scope.postMessage({
+        type: "output",
+        stream: "stderr",
+        text: `Could not restore saved Python packages: ${error instanceof Error ? error.message : String(error)}\\nThe Python workspace will still start.`,
+      });
     });
   }
   return packageRestorePromise;
@@ -269,7 +285,7 @@ os.chdir(${JSON.stringify(`/workspace${data.cwd ? `/${data.cwd}` : ""}`)})
     await pyodide.loadPackage("micropip");
     const install = `
 import micropip
-await micropip.install(${JSON.stringify(data.packages)})
+await micropip.install(${JSON.stringify(data.packages)}, reinstall=True)
 print(${JSON.stringify(`Installed: ${data.packages.join(", ")}`)})
 `;
     await pyodide.runPythonAsync(install);

@@ -143,11 +143,26 @@ export function Workspace() {
     if (!remoteFiles || initializedFilesRef.current) return;
     initializedFilesRef.current = true;
     setSnapshots(Object.fromEntries(remoteFiles.map((file) => [file.id, { content: file.content }])));
-    setActiveId((current) => {
-      if (current && remoteFiles.some((file) => file.id === current)) return current;
-      return remoteFiles.find((file) => file.name === "main.py")?.id ?? remoteFiles[0]?.id ?? null;
-    });
-  }, [remoteFiles]);
+    let savedActiveId: string | null = null;
+    try {
+      savedActiveId = window.localStorage.getItem(`solo-python-active-file:${user.id}`);
+    } catch { /* Fall back to the default file when browser storage is unavailable. */ }
+    setActiveId(
+      (savedActiveId && remoteFiles.some((file) => file.id === savedActiveId) ? savedActiveId : null)
+      ?? remoteFiles.find((file) => file.name === "main.py")?.id
+      ?? remoteFiles[0]?.id
+      ?? null,
+    );
+  }, [remoteFiles, user.id]);
+
+  useEffect(() => {
+    if (!initializedFilesRef.current) return;
+    try {
+      const key = `solo-python-active-file:${user.id}`;
+      if (activeId) window.localStorage.setItem(key, activeId);
+      else if (files.length === 0) window.localStorage.removeItem(key);
+    } catch { /* Active-file restoration is best-effort when browser storage is unavailable. */ }
+  }, [activeId, files.length, user.id]);
 
   useEffect(() => {
     let cancelled = false;

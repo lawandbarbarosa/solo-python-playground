@@ -87,8 +87,9 @@ def kernel():
 
 
 class Runtime:
-    def __init__(self, python):
+    def __init__(self, python, package_manifest):
         self.python = python
+        self.package_manifest = package_manifest
         self.root = Path(tempfile.mkdtemp(prefix='batlis-workspace-')).resolve()
         self.outputs = Path(tempfile.mkdtemp(prefix='batlis-output-')).resolve()
         self.process = None
@@ -164,6 +165,23 @@ class Runtime:
             if self.jobs[job_id]['result'] is None:
                 self.jobs[job_id]['result'] = result
             self.active = None
+        # Keep successful installs on disk so a recreated virtual environment can
+        # restore the exact requested package specifications after a future reboot.
+        if result == 'success' and payload.get('mode') == 'install':
+            try:
+                existing = self.package_manifest.read_text(encoding='utf-8').splitlines() if self.package_manifest.exists() else []
+                known = {line.strip().lower() for line in existing if line.strip() and not line.lstrip().startswith('#')}
+                for package in payload.get('packages', []):
+                    if package.strip().lower() not in known:
+                        existing.append(package.strip())
+                        known.add(package.strip().lower())
+                self.package_manifest.parent.mkdir(parents=True, exist_ok=True)
+                temporary = self.package_manifest.with_suffix('.tmp')
+                temporary.write_text('\\n'.join(existing).rstrip() + '\\n', encoding='utf-8')
+                temporary.replace(self.package_manifest)
+            except OSError:
+                # The package is installed in the active venv; report is still successful.
+                pass
 
     def snapshot(self, job_id):
         with self.lock:
@@ -255,13 +273,39 @@ def main():
         parsed = urlsplit(origin)
         if parsed.scheme not in ('https', 'http') or not parsed.netloc or parsed.path or parsed.query or parsed.fragment or parsed.username:
             parser.error('Use an exact website origin, without a path or wildcard')
-    env = Path.home() / '.batlis-valley' / 'python-env'
+    data_dir = Path.home() / '.batlis-valley'
+    data_dir.mkdir(parents=True, exist_ok=True)
+    env = data_dir / 'python-env'
     python = env / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
+    package_manifest = data_dir / 'requirements.txt'
     if not python.exists():
         print('Creating a separate Python environment. Your other Python packages are not changed.')
+        if env.exists():
+            shutil.rmtree(env, ignore_errors=True)
         venv.EnvBuilder(with_pip=True).create(env)
-    runtime = Runtime(str(python))
-    token = secrets.token_urlsafe(32)
+        if package_manifest.exists() and package_manifest.read_text(encoding='utf-8').strip():
+            print('Restoring packages saved from previous sessions...')
+            restored = subprocess.run([str(python), '-m', 'pip', 'install', '--disable-pip-version-check', '-r', str(package_manifest)])
+            if restored.returncode:
+                print('Some saved packages could not be restored. Check the pip output above.')
+    elif package_manifest.exists() and package_manifest.read_text(encoding='utf-8').strip():
+        print('Checking saved Python packages...')
+        restored = subprocess.run([str(python), '-m', 'pip', 'install', '--disable-pip-version-check', '-r', str(package_manifest)])
+        if restored.returncode:
+            print('Some saved packages could not be checked. Check the pip output above.')
+    runtime = Runtime(str(python), package_manifest)
+    token_file = data_dir / 'pairing-token'
+    try:
+        token = token_file.read_text(encoding='utf-8').strip()
+        if len(token) < 32:
+            raise ValueError('Invalid saved pairing token')
+    except (OSError, ValueError):
+        token = secrets.token_urlsafe(32)
+        token_file.write_text(token, encoding='utf-8')
+        try:
+            token_file.chmod(0o600)
+        except OSError:
+            pass
     server = ThreadingHTTPServer(('127.0.0.1', 8765), make_handler(runtime, token, origins))
     print('\nBatlis valley companion is ready. Keep this window open.')
     print('Allowed website(s): ' + ', '.join(sorted(origins)))

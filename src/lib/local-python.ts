@@ -6,8 +6,13 @@ export const LOCAL_PYTHON_SESSION_KEY = "solo-python-companion-token";
 
 /** Restore the paired companion after a page refresh in the same browser tab. */
 export async function restoreLocalPythonConnection(): Promise<LocalPythonConnection | null> {
-  const token = window.sessionStorage.getItem(LOCAL_PYTHON_SESSION_KEY);
+  // Migrate the previous tab-scoped token once, then keep it across browser restarts.
+  const legacyToken = window.sessionStorage.getItem(LOCAL_PYTHON_SESSION_KEY);
+  const token = window.localStorage.getItem(LOCAL_PYTHON_SESSION_KEY) ?? legacyToken;
   if (!token) return null;
+  if (legacyToken && !window.localStorage.getItem(LOCAL_PYTHON_SESSION_KEY)) {
+    window.localStorage.setItem(LOCAL_PYTHON_SESSION_KEY, legacyToken);
+  }
   const connection = { token };
   try {
     const health = await localPythonRequest(connection, "/health");

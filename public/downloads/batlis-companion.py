@@ -177,7 +177,7 @@ class Runtime:
                         known.add(package.strip().lower())
                 self.package_manifest.parent.mkdir(parents=True, exist_ok=True)
                 temporary = self.package_manifest.with_suffix('.tmp')
-                temporary.write_text('\\n'.join(existing).rstrip() + '\\n', encoding='utf-8')
+                temporary.write_text('\n'.join(existing).rstrip() + '\n', encoding='utf-8')
                 temporary.replace(self.package_manifest)
             except OSError:
                 # The package is installed in the active venv; report is still successful.

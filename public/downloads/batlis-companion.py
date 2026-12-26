@@ -161,10 +161,6 @@ class Runtime:
             result = json.loads(response)['result'] if response else 'error'
         except Exception:
             result = 'error'
-        with self.lock:
-            if self.jobs[job_id]['result'] is None:
-                self.jobs[job_id]['result'] = result
-            self.active = None
         # Keep successful installs on disk so a recreated virtual environment can
         # restore the exact requested package specifications after a future reboot.
         if result == 'success' and payload.get('mode') == 'install':
@@ -182,6 +178,10 @@ class Runtime:
             except OSError:
                 # The package is installed in the active venv; report is still successful.
                 pass
+        with self.lock:
+            if self.jobs[job_id]['result'] is None:
+                self.jobs[job_id]['result'] = result
+            self.active = None
 
     def snapshot(self, job_id):
         with self.lock:

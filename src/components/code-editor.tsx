@@ -86,7 +86,16 @@ export default function CodeEditor({
           editorTheme,
           syntaxHighlighting(highlight),
           EditorView.lineWrapping,
-          EditorView.contentAttributes.of({ "aria-label": `Code editor for ${fileName}` }),
+          EditorView.contentAttributes.of({
+            "aria-label": `Code editor for ${fileName}`,
+            spellcheck: "false",
+            autocorrect: "off",
+            autocapitalize: "off",
+            autocomplete: "off",
+            "data-gramm": "false",
+            "data-gramm_editor": "false",
+            "data-enable-grammarly": "false",
+          }),
           EditorView.updateListener.of((update) => {
             if (update.docChanged) onChangeRef.current(update.state.doc.toString());
           }),

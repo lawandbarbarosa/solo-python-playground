@@ -278,6 +278,12 @@ def main():
     env = data_dir / 'python-env'
     python = env / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
     package_manifest = data_dir / 'requirements.txt'
+    # On the first upgraded launch, snapshot packages already installed by older
+    # companion versions so they are recoverable even if this venv is later rebuilt.
+    if python.exists() and not package_manifest.exists():
+        frozen = subprocess.run([str(python), '-m', 'pip', 'freeze'], capture_output=True, text=True)
+        if frozen.returncode == 0 and frozen.stdout.strip():
+            package_manifest.write_text(frozen.stdout.rstrip() + '\\n', encoding='utf-8')
     if not python.exists():
         print('Creating a separate Python environment. Your other Python packages are not changed.')
         if env.exists():

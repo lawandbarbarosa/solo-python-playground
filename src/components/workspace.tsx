@@ -954,7 +954,7 @@ export function Workspace() {
       <Dialog open={importOpen} onOpenChange={(open) => { if (!importPending) setImportOpen(open); }}>
         <DialogContent className="border-workspace/10 bg-paper sm:rounded-2xl">
           <form onSubmit={(event) => { event.preventDefault(); void submitImport(); }}>
-            <DialogHeader><DialogTitle className="font-serif text-2xl">Import Python files & notebooks</DialogTitle><DialogDescription>Choose .py or .ipynb files from your computer. They’ll be saved privately for editing and running. Existing files are never replaced.</DialogDescription></DialogHeader>
+            <DialogHeader><DialogTitle className="font-serif text-2xl">Import Python files & notebooks</DialogTitle><DialogDescription>Choose Python files or a project folder. Folder imports preserve nested directories and include .py and .ipynb files. Existing files are never replaced.</DialogDescription></DialogHeader>
             <div className="my-6 space-y-4">
               <div className="space-y-2"><Label htmlFor="import-folder">Destination folder</Label><Input id="import-folder" value={importFolder} disabled={importPending} onChange={(event) => setImportFolder(event.target.value)} placeholder="Leave empty for workspace root" /><p className="text-xs text-muted-foreground">Use / for nested folders, such as projects/demo.</p></div>
               <input ref={importInputRef} type="file" accept=".py,.ipynb" multiple className="hidden" aria-label="Choose Python files and notebooks" disabled={importPending} onChange={(event) => {
@@ -984,7 +984,7 @@ export function Workspace() {
                 <Button type="button" variant="outline" disabled={importPending} onClick={() => importInputRef.current?.click()}><Upload className="h-4 w-4" /> Choose files</Button>
                 <Button type="button" variant="outline" disabled={importPending} onClick={() => document.getElementById("import-folder-input")?.click()}><Folder className="h-4 w-4" /> Choose folder</Button>
               </div>
-              <p className="text-xs text-muted-foreground">Folder import keeps the directory structure and imports supported .py and .ipynb files.</p>
+              <p className="text-xs text-muted-foreground">Folder import keeps the directory structure. Only .py and .ipynb files are added to your workspace.</p>
               <Button type="button" variant="outline" disabled={importPending} onClick={() => importInputRef.current?.click()}><Upload className="h-4 w-4" /> Choose files</Button>
               {importFiles.length > 0 && <ul className="max-h-48 space-y-1 overflow-y-auto text-sm">{importFiles.map((file, index) => <li key={`${file.name}-${index}`} className="break-all font-mono">{file.name}</li>)}</ul>}
               {importError && <p role="alert" className="text-sm text-destructive">{importError}</p>}

@@ -27,7 +27,7 @@ export type FolderNode = {
   files: WorkspaceFile[];
 };
 
-const segment = "[A-Za-z0-9_][A-Za-z0-9_.-]*";
+const segment = "[A-Za-z0-9_][A-Za-z0-9_. -]*";
 const nestedPath = `${segment}(/${segment})*`;
 
 export const fileNameSchema = z
@@ -37,7 +37,7 @@ export const fileNameSchema = z
   .max(240, "Keep the file path under 240 characters.")
   .regex(
     new RegExp(`^(${segment}/)*(${segment}|\\.${segment})$`),
-    "Use letters, numbers, dots, dashes or underscores. Any text-file extension or a name like .env is allowed; use / between folders.",
+    "Use letters, numbers, spaces, dots, dashes or underscores. Any text-file extension or a name like .env is allowed; use / between folders.",
   );
 
 export const folderPathSchema = z
@@ -47,7 +47,7 @@ export const folderPathSchema = z
   .max(240, "Keep the folder path under 240 characters.")
   .regex(
     new RegExp(`^${nestedPath}$`),
-    "Use letters, numbers, dots, dashes or underscores, with / between folders.",
+    "Use letters, numbers, spaces, dots, dashes or underscores, with / between folders.",
   );
 
 export const passwordSchema = z

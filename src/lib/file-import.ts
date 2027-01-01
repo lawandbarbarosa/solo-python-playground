@@ -10,9 +10,10 @@ export function prepareFileImports(imports: ImportedFile[], folder: string, exis
   const usedNames = new Set(existingNames.map((name) => name.toLowerCase()));
   return imports.map((file) => {
     const relativeName = file.name.replace(/\\/g, "/").replace(/^\/+/, "");
-    if (!/\.(py|ipynb)$/i.test(relativeName)) throw new Error(`${relativeName}: only .py and .ipynb files can be imported.`);
-    if (relativeName.split("/").some((part) => !part || part === "." || part === "..")) throw new Error(`${relativeName}: invalid folder or file path.`);
-    const normalizedName = relativeName.replace(/\.(py|ipynb)$/i, (extension) => extension.toLowerCase());
+    const baseName = relativeName.split("/").at(-1) ?? relativeName;
+    const supported = /\.(py|ipynb|txt)$/i.test(baseName) || baseName.toLowerCase() === ".gitignore" || baseName.toLowerCase() === "dockerfile";
+    if (!supported) throw new Error(`${relativeName}: supported files are .py, .ipynb, .txt, .gitignore, and Dockerfile.`);
+    const normalizedName = relativeName.replace(/\.(py|ipynb|txt)$/i, (extension) => extension.toLowerCase());
     const parsed = fileNameSchema.safeParse(joinWorkspacePath(parent, normalizedName));
     if (!parsed.success) throw new Error(`${file.name}: ${parsed.error.issues[0]?.message ?? "Invalid file name."}`);
     if (file.content.length > MAX_FILE_CHARACTERS) throw new Error(`${file.name}: files must be under 1 MB of text.`);

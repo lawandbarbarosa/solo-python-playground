@@ -4,6 +4,7 @@ const PYODIDE_BASE = "https://cdn.jsdelivr.net/pyodide/v0.28.3/full/";
 
 type PythonRuntime = {
   FS: {
+    chdir: (path: string) => void;
     mkdirTree: (path: string) => void;
     readdir: (path: string) => string[];
     unlink: (path: string) => void;
@@ -218,6 +219,9 @@ function clearDirectory(pyodide: PythonRuntime, path: string): void {
 }
 
 function syncWorkspace(pyodide: PythonRuntime, files: RuntimeFile[]): void {
+  // A previous script/cell may still have its working directory inside the
+  // workspace. Leave it before removing folders for the next execution.
+  pyodide.FS.chdir("/");
   pyodide.FS.mkdirTree("/workspace");
   clearDirectory(pyodide, "/workspace");
   for (const file of files) {

@@ -19,6 +19,7 @@ import {
   Save,
   Square,
   Trash2,
+  Upload,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -58,6 +59,7 @@ import {
   type WorkspaceFolder,
 } from "@/lib/workspace";
 import { cn } from "@/lib/utils";
+import { prepareFileImports, type ImportedFile } from "@/lib/file-import";
 
 const CodeEditor = lazy(() => import("@/components/code-editor"));
 const NotebookEditor = lazy(() => import("@/components/notebook-editor").then((module) => ({ default: module.NotebookEditor })));
@@ -79,6 +81,12 @@ export function Workspace() {
   const [dialogFolder, setDialogFolder] = useState<string | null>(null);
   const [dialogPending, setDialogPending] = useState(false);
   const [dialogError, setDialogError] = useState<string | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
+  const [importFolder, setImportFolder] = useState("");
+  const [importFiles, setImportFiles] = useState<ImportedFile[]>([]);
+  const [importPending, setImportPending] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
+  const importInputRef = useRef<HTMLInputElement>(null);
   const [chunks, setChunks] = useState<DisplayChunk[]>([]);
   const [programInput, setProgramInput] = useState("");
   const [isRunning, setIsRunning] = useState(false);
@@ -273,7 +281,8 @@ export function Workspace() {
     let currentPath = "";
     for (const part of parts) {
       currentPath = joinWorkspacePath(currentPath, part);
-      if (folders.some((folder) => folder.name.toLowerCase() === currentPath.toLowerCase())) continue;
+      const cachedFolders = queryClient.getQueryData<WorkspaceFolder[]>(foldersQueryKey) ?? folders;
+      if (cachedFolders.some((folder) => folder.name.toLowerCase() === currentPath.toLowerCase())) continue;
       const { data, error } = await supabase
         .from("workspace_folders")
         .insert({ name: currentPath, user_id: user.id })
@@ -327,6 +336,35 @@ export function Workspace() {
     setSelectedFolder(name);
     return data;
   }, [ensureFolders, files, folders, foldersQueryKey, queryClient, user.id]);
+
+  const openImport = (parent: string) => {
+    setImportFolder(parent);
+    setImportFiles([]);
+    setImportError(null);
+    setImportOpen(true);
+  };
+
+  const submitImport = async () => {
+    setImportPending(true);
+    setImportError(null);
+    try {
+      const currentFiles = queryClient.getQueryData<WorkspaceFile[]>(filesQueryKey) ?? files;
+      const prepared = prepareFileImports(importFiles, importFolder, currentFiles.map((file) => file.name));
+      if (prepared.some((file) => folders.some((folder) => folder.name.toLowerCase() === file.name.toLowerCase()))) throw new Error("A folder already uses one of these file paths.");
+      await ensureFolders(importFolder.trim());
+      const { data, error } = await supabase.from("workspace_files").insert(prepared.map((file) => ({ ...file, user_id: user.id }))).select();
+      if (error) throw new Error(workspaceErrorMessage(error));
+      queryClient.setQueryData<WorkspaceFile[]>(filesQueryKey, (current) => [...data, ...(current ?? [])]);
+      setSnapshots((current) => ({ ...current, ...Object.fromEntries(data.map((file) => [file.id, { content: file.content }])) }));
+      if (data[0]) setActiveId(data[0].id);
+      setSelectedFolder(importFolder.trim());
+      setFilesOpen(false);
+      setImportOpen(false);
+      toast.success(`Imported ${data.length} ${data.length === 1 ? "file" : "files"}.`);
+    } catch (error) {
+      setImportError(error instanceof Error ? error.message : "Files could not be imported.");
+    } finally { setImportPending(false); }
+  };
 
   const deleteFileById = useCallback(async (id: string) => {
     const file = files.find((item) => item.id === id);
@@ -824,6 +862,7 @@ export function Workspace() {
             }}
             onNewFile={(parent) => openDialog("new-file", parent)}
             onNewFolder={(parent) => openDialog("new-folder", parent)}
+            onImportFiles={openImport}
             onDeleteFolder={(path) => openDialog("delete-folder", path)}
             onClose={() => setFilesOpen(false)}
           />
@@ -912,6 +951,31 @@ export function Workspace() {
       <LocalPythonDialog open={pythonDialogOpen} onOpenChange={setPythonDialogOpen} connected={localConnection !== null}
         onConnect={(connection) => { try { window.localStorage.setItem(LOCAL_PYTHON_SESSION_KEY, connection.token); } catch { toast.error("Could not remember the Windows Python connection for page refreshes."); } sessionRef.current?.stop(); sessionRef.current = null; setLocalConnection(connection); executionCountRef.current = 0; appendTerminal("Windows Python connected. Your package environment will reconnect after refreshing this tab while the companion stays open.", "muted"); }}
         onDisconnect={() => { window.localStorage.removeItem(LOCAL_PYTHON_SESSION_KEY); sessionRef.current?.stop(); sessionRef.current = null; setLocalConnection(null); executionCountRef.current = 0; appendTerminal("Switched to browser Python. Only browser-compatible packages can be installed.", "muted"); }} />
+      <Dialog open={importOpen} onOpenChange={(open) => { if (!importPending) setImportOpen(open); }}>
+        <DialogContent className="border-workspace/10 bg-paper sm:rounded-2xl">
+          <form onSubmit={(event) => { event.preventDefault(); void submitImport(); }}>
+            <DialogHeader><DialogTitle className="font-serif text-2xl">Import Python files & notebooks</DialogTitle><DialogDescription>Choose .py or .ipynb files from your computer. They’ll be saved privately for editing and running. Existing files are never replaced.</DialogDescription></DialogHeader>
+            <div className="my-6 space-y-4">
+              <div className="space-y-2"><Label htmlFor="import-folder">Destination folder</Label><Input id="import-folder" value={importFolder} disabled={importPending} onChange={(event) => setImportFolder(event.target.value)} placeholder="Leave empty for workspace root" /><p className="text-xs text-muted-foreground">Use / for nested folders, such as projects/demo.</p></div>
+              <input ref={importInputRef} type="file" accept=".py,.ipynb" multiple className="hidden" aria-label="Choose Python files and notebooks" disabled={importPending} onChange={(event) => {
+                const chosen = Array.from(event.target.files ?? []);
+                event.target.value = "";
+                setImportPending(true);
+                setImportError(null);
+                setImportFiles([]);
+                void Promise.all(chosen.map(async (file) => {
+                  if (file.size > MAX_FILE_CHARACTERS * 4) throw new Error(`${file.name}: file is too large.`);
+                  return { name: file.name, content: await file.text() };
+                })).then(setImportFiles).catch((error: unknown) => setImportError(error instanceof Error ? error.message : "Files could not be read.")).finally(() => setImportPending(false));
+              }} />
+              <Button type="button" variant="outline" disabled={importPending} onClick={() => importInputRef.current?.click()}><Upload className="h-4 w-4" /> Choose files</Button>
+              {importFiles.length > 0 && <ul className="max-h-48 space-y-1 overflow-y-auto text-sm">{importFiles.map((file, index) => <li key={`${file.name}-${index}`} className="break-all font-mono">{file.name}</li>)}</ul>}
+              {importError && <p role="alert" className="text-sm text-destructive">{importError}</p>}
+            </div>
+            <DialogFooter className="gap-2"><Button type="button" variant="outline" disabled={importPending} onClick={() => setImportOpen(false)}>Cancel</Button><Button type="submit" disabled={importPending || importFiles.length === 0}>{importPending ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />} Import selected files</Button></DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
       <Dialog open={dialog !== null} onOpenChange={(open) => !open && setDialog(null)}>
         <DialogContent className="border-workspace/10 bg-paper sm:rounded-2xl">
           {dialog === "delete-file" || dialog === "delete-folder" ? (

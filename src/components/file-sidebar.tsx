@@ -15,6 +15,7 @@ import {
   Plus,
   Search,
   Trash2,
+  Upload,
   X,
 } from "lucide-react";
 
@@ -46,6 +47,7 @@ export function FileSidebar({
   onDeleteFile,
   onNewFile,
   onNewFolder,
+  onImportFiles,
   onDeleteFolder,
   onClose,
 }: {
@@ -60,6 +62,7 @@ export function FileSidebar({
   onDeleteFile: (id: string) => void;
   onNewFile: (parent: string) => void;
   onNewFolder: (parent: string) => void;
+  onImportFiles: (parent: string) => void;
   onDeleteFolder: (path: string) => void;
   onClose: () => void;
 }) {
@@ -162,6 +165,7 @@ export function FileSidebar({
             <DropdownMenuContent align="end" className="w-48">
               <DropdownMenuItem onSelect={() => onNewFile(folder.path)}><Plus className="h-4 w-4" /> New file here</DropdownMenuItem>
               <DropdownMenuItem onSelect={() => onNewFolder(folder.path)}><FolderPlus className="h-4 w-4" /> New folder here</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => onImportFiles(folder.path)}><Upload className="h-4 w-4" /> Import files here</DropdownMenuItem>
               <DropdownMenuItem onSelect={() => onDeleteFolder(folder.path)} className="text-destructive focus:text-destructive"><X className="h-4 w-4" /> Delete folder</DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -190,6 +194,7 @@ export function FileSidebar({
         <button onClick={() => onNewFolder(selectedFolder)} className="flex h-8 items-center justify-center gap-1.5 rounded-lg border border-workspace/10 bg-paper/60 px-2 text-xs font-semibold text-foreground transition-colors hover:bg-paper"><FolderPlus className="h-3.5 w-3.5" /> New folder</button>
       </div>
       <div className="px-4 pb-3">
+        <button onClick={() => onImportFiles(selectedFolder)} className="mb-3 flex h-8 w-full items-center justify-center gap-1.5 rounded-lg border border-workspace/10 bg-paper/60 px-2 text-xs font-semibold text-foreground hover:bg-paper"><Upload className="h-3.5 w-3.5" /> Import files</button>
         <div className="relative">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
           <input

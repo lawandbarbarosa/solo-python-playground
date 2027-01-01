@@ -351,7 +351,7 @@ export function Workspace() {
       const currentFiles = queryClient.getQueryData<WorkspaceFile[]>(filesQueryKey) ?? files;
       const prepared = prepareFileImports(importFiles, importFolder, currentFiles.map((file) => file.name));
       if (prepared.some((file) => folders.some((folder) => folder.name.toLowerCase() === file.name.toLowerCase()))) throw new Error("A folder already uses one of these file paths.");
-      await ensureFolders(importFolder.trim());
+      for (const file of prepared) await ensureFolders(parentWorkspacePath(file.name));
       const { data, error } = await supabase.from("workspace_files").insert(prepared.map((file) => ({ ...file, user_id: user.id }))).select();
       if (error) throw new Error(workspaceErrorMessage(error));
       queryClient.setQueryData<WorkspaceFile[]>(filesQueryKey, (current) => [...data, ...(current ?? [])]);
@@ -968,6 +968,23 @@ export function Workspace() {
                   return { name: file.name, content: await file.text() };
                 })).then(setImportFiles).catch((error: unknown) => setImportError(error instanceof Error ? error.message : "Files could not be read.")).finally(() => setImportPending(false));
               }} />
+              <input type="file" multiple className="hidden" aria-label="Choose a folder to import" disabled={importPending} id="import-folder-input" {...({ webkitdirectory: "", directory: "" } as React.InputHTMLAttributes<HTMLInputElement>)} onChange={(event) => {
+                const chosen = Array.from(event.target.files ?? []);
+                event.target.value = "";
+                setImportPending(true);
+                setImportError(null);
+                setImportFiles([]);
+                void Promise.all(chosen.map(async (file) => {
+                  const relativePath = (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
+                  if (file.size > MAX_FILE_CHARACTERS * 4) throw new Error(`${relativePath}: file is too large.`);
+                  return { name: relativePath, content: await file.text() };
+                })).then(setImportFiles).catch((error: unknown) => setImportError(error instanceof Error ? error.message : "Folder contents could not be read.")).finally(() => setImportPending(false));
+              }} />
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" variant="outline" disabled={importPending} onClick={() => importInputRef.current?.click()}><Upload className="h-4 w-4" /> Choose files</Button>
+                <Button type="button" variant="outline" disabled={importPending} onClick={() => document.getElementById("import-folder-input")?.click()}><Folder className="h-4 w-4" /> Choose folder</Button>
+              </div>
+              <p className="text-xs text-muted-foreground">Folder import keeps the directory structure and imports supported .py and .ipynb files.</p>
               <Button type="button" variant="outline" disabled={importPending} onClick={() => importInputRef.current?.click()}><Upload className="h-4 w-4" /> Choose files</Button>
               {importFiles.length > 0 && <ul className="max-h-48 space-y-1 overflow-y-auto text-sm">{importFiles.map((file, index) => <li key={`${file.name}-${index}`} className="break-all font-mono">{file.name}</li>)}</ul>}
               {importError && <p role="alert" className="text-sm text-destructive">{importError}</p>}
